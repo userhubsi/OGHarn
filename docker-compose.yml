@@ -1,0 +1,16 @@
+services:
+  ogharn:
+    build: .                   # Build the Dockerfile in current dir
+    image: ogharn              # Name the resulting image
+    container_name: ogharn-dev # Name the running container
+    entrypoint: []
+    
+    # KEY FEATURE: Volumes (The Bind Mount)
+    # This maps your generic PC folder to the Docker /app folder.
+    # If you change main.py in VS Code, it changes inside Docker INSTANTLY.
+    volumes:
+      - ./src:/OGHarn/src      # Sync the code
+      - /OGHarn/extras         # Protect venv
+    
+    # Keep the container running
+    command: tail -f /dev/null
