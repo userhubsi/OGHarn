@@ -1,0 +1,4 @@
+cfile==0.2.0
+PyYAML
+mcp
+requests

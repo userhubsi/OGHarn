@@ -5,6 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install dependencies for multiplier 
 RUN apt-get update \
     && apt-get install -y sudo \
+    && apt-get install -y vim \
     && apt-get install -y wget \
     && apt-get install -y git \
     && apt-get install --no-install-recommends -y curl gnupg software-properties-common lsb-release build-essential libgoogle-glog-dev \
@@ -33,11 +34,14 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-RUN wget https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz \
+# Automatically detect architecture (x86_64 or aarch64) and download the right CMake
+RUN ARCH=$(uname -m) && \
+    echo "Downloading CMake for architecture: ${ARCH}" && \
+    wget https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-${ARCH}.tar.gz \
     && (apt-get remove -y cmake || true) \
-    && tar xz -f cmake-3.31.6-linux-x86_64.tar.gz -C /opt \
-    && ln -s /opt/cmake-3.31.6-linux-x86_64/bin/cmake /usr/local/bin/cmake \
-    && ln -s /opt/cmake-3.31.6-linux-x86_64/bin/cmake /usr/bin/cmake
+    && tar xz -f cmake-3.31.6-linux-${ARCH}.tar.gz -C /opt \
+    && ln -s /opt/cmake-3.31.6-linux-${ARCH}/bin/cmake /usr/local/bin/cmake \
+    && ln -s /opt/cmake-3.31.6-linux-${ARCH}/bin/cmake /usr/bin/cmake
 
 # download and set up multiplier
 RUN mkdir -p /OGHarn/extras/multiplier/install
