@@ -8,3 +8,4 @@
 /extras/llvm.sh
 /extras/multiplier
 src/__pycache__
+.venv
