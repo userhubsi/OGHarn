@@ -13,13 +13,15 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the directory
-COPY . /OGHarn
+COPY ../.. /OGHarn
 
 # set up AFLplusplus
 RUN git clone https://github.com/AFLplusplus/AFLplusplus /AFLplusplus
 WORKDIR /AFLplusplus
 RUN make all -j $(nproc)
 RUN make install
+
+RUN ls /AFLplusplus
 
 WORKDIR /OGHarn
 
@@ -30,6 +32,8 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 RUN pip3 install -r requirements.txt
 
 # Add ghidra-bridge globally
-ADD https://github.com/bethington/ghidra-mcp/releases/download/v2.0.0/bridge_mcp_ghidra.py \
-    /usr/local/lib/python3.12/dist-packages/bridge_mcp_ghidra.py
-RUN chmod 644 /usr/local/lib/python3.12/dist-packages/bridge_mcp_ghidra.py
+ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.1.0/bridge_mcp_hydra.py \
+    /usr/local/lib/python3.12/dist-packages/bridge_mcp_hydra.py
+# ADD https://github.com/bethington/ghidra-mcp/releases/download/v2.0.0/bridge_mcp_ghidra.py \
+#     /usr/local/lib/python3.12/dist-packages/bridge_mcp_ghidra.py
+RUN chmod 644 /usr/local/lib/python3.12/dist-packages/bridge_mcp_hydra.py

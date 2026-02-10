@@ -1,10 +1,16 @@
 services:
   ogharn:
-    build: .                   # Build the Dockerfile in current dir
-    image: ogharn              # Name the resulting image
-    container_name: ogharn-dev # Name the running container
+    build: 
+      context: .
+      dockerfile: ./docker/core/Dockerfile # Build the Dockerfile in current dir
+    image: ogharn                          # Name the resulting image
+    container_name: ogharn-dev             # Name the running container
     entrypoint: []
     user: ${UID:-1000}:${GID:-1000}
+    environment:
+      - GHIDRA_HYDRA_HOST=ghidra
+      - GHIDRA_ALLOWED_ORIGINS=http://ghidra
+
     
     # KEY FEATURE: Volumes (The Bind Mount)
     # This maps your generic PC folder to the Docker /app folder.
@@ -17,3 +23,29 @@ services:
 
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  ghidra:
+    build: docker/ghidra
+    image: ghidra
+    container_name: ghidra
+    init: true
+    stdin_open: true
+    tty: true
+    ports:
+      - "8192:8192"
+    environment:
+      - MAXMEM=4G
+      - DISPLAY=host.docker.internal:0
+      # FIX: This disables XRender, forcing Java to use a rendering path 
+      # that XQuartz handles correctly (fixing the inverted colors).
+      - _JAVA_OPTIONS=-Dsun.java2d.xrender=false
+    volumes:
+      - ./demos:/samples:ro
+      - ghidra_projects:/root
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+volumes:
+  ghidra_projects:

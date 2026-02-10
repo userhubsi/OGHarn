@@ -1,5 +1,5 @@
-/output
-/demos/*/lib*
-extras/AFLplusplus
-extras/Multiplier
-extras/llvm.sh
+demos/
+docker
+.*
+docker-compose.yml
+RADME.md
