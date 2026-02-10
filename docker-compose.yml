@@ -4,13 +4,12 @@ services:
       context: .
       dockerfile: ./docker/core/Dockerfile # Build the Dockerfile in current dir
     image: ogharn                          # Name the resulting image
+    network_mode: "service:ghidra"         # fix GhidraMCP listening on localhost
     container_name: ogharn-dev             # Name the running container
     entrypoint: []
     user: ${UID:-1000}:${GID:-1000}
     environment:
-      - GHIDRA_HYDRA_HOST=ghidra
-      - GHIDRA_ALLOWED_ORIGINS=http://ghidra
-
+      - GHIDRA_SERVER_URL=http://127.0.0.1:8089
     
     # KEY FEATURE: Volumes (The Bind Mount)
     # This maps your generic PC folder to the Docker /app folder.
@@ -21,9 +20,6 @@ services:
     # Keep the container running
     command: tail -f /dev/null
 
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
   ghidra:
     build: docker/ghidra
     image: ghidra
@@ -32,13 +28,14 @@ services:
     stdin_open: true
     tty: true
     ports:
-      - "8192:8192"
+      - "8089:8089"
     environment:
       - MAXMEM=4G
       - DISPLAY=host.docker.internal:0
       # FIX: This disables XRender, forcing Java to use a rendering path 
       # that XQuartz handles correctly (fixing the inverted colors).
       - _JAVA_OPTIONS=-Dsun.java2d.xrender=false
+      - MCP_PORT=8089
     volumes:
       - ./demos:/samples:ro
       - ghidra_projects:/root
