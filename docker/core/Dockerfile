@@ -5,12 +5,29 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install dependencies
 RUN apt-get update \
     && apt-get install -y sudo \
+    && apt install -y build-essential \
+    && apt install -y clang \
     && apt-get install -y vim \
     && apt-get install -y wget \
     && apt-get install -y git \
     && sudo apt install python3.12-dev python3.12-venv python3-pip -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# Install cmake (ARM or x86)
+RUN ARCH=$(uname -m) \
+    && if [ "$ARCH" = "aarch64" ]; then \
+         CMAKE_ARCH="linux-aarch64"; \
+       else \
+         CMAKE_ARCH="linux-x86_64"; \
+       fi \
+    && echo "Downloading CMake for architecture: $CMAKE_ARCH" \
+    && wget "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-${CMAKE_ARCH}.tar.gz" \
+    && (apt-get remove -y cmake || true) \
+    && tar xz -f "cmake-3.31.6-${CMAKE_ARCH}.tar.gz" -C /opt \
+    && ln -s "/opt/cmake-3.31.6-${CMAKE_ARCH}/bin/cmake" /usr/local/bin/cmake \
+    && ln -s "/opt/cmake-3.31.6-${CMAKE_ARCH}/bin/cmake" /usr/bin/cmake \
+    && rm "cmake-3.31.6-${CMAKE_ARCH}.tar.gz"
 
 # Copy the directory
 COPY ../.. /OGHarn

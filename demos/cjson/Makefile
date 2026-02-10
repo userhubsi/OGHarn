@@ -16,14 +16,12 @@ DEPS_STC = -l:libcjson.a
 
 #------------------------------------------------------------------------
 lib: # build for harness generation. Dynamic linking, asan, and afl instrumentation
-	export AFL_USE_ASAN=1
-	export AFL_USE_UBSAN=1
 	rm -rf $(LIB_NAME)
 	git clone $(LIB_REPO) $(LIB_NAME) 
 	cd $(LIB_NAME) && \
 	git checkout 12c4bf1986c288950a3d06da757109a6aa1ece38 && \
 	cmake . \
-	-DCMAKE_C_COMPILER=$(CC_FUZZ) -DCMAKE_CXX_COMPILER=$(CXX_FUZZ)  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && \
+	-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && \
 	make all -j12
 
 lib_fuzz: # Build for fuzzing. Static linking and afl instrumentation
