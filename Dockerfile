@@ -1,18 +1,35 @@
+#-------------------------------------------------- 
+# Ghidra
+#-------------------------------------------------- 
+FROM blacktop/ghidra:11 as Ghidra
+ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.1.0/GhydraMCP-v2.1.0-20251114-121920.zip \
+    /tmp/GhydraMCP/GhydraMCP.zip
+
+#-------------------------------------------------- 
+# OGHarn
+#-------------------------------------------------- 
+
 FROM ubuntu:24.04
 WORKDIR /
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Install dependencies
 RUN apt-get update \
+    && apt-get install -y openjdk-21-jdk \
     && apt-get install -y sudo \
-    && apt install -y build-essential \
-    && apt install -y clang \
+    && apt-get install -y build-essential \
+    && apt-get install -y clang \
     && apt-get install -y vim \
     && apt-get install -y wget \
     && apt-get install -y git \
-    && sudo apt install python3.12-dev python3.12-venv python3-pip -y \
+    && apt install python3.12-dev python3.12-venv python3-pip -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# Copy the ghidra installation from the blacktop image
+COPY --from=Ghidra /ghidra /ghidra
+COPY --from=Ghidra /entrypoint.sh /entrypoint.sh
+ENV GHIDRA_INSTALL_DIR=/ghidra
 
 # Install cmake (ARM or x86)
 RUN ARCH=$(uname -m) \
@@ -54,3 +71,6 @@ RUN pip3 install -r requirements.txt
 ADD https://github.com/bethington/ghidra-mcp/releases/download/v2.0.0/bridge_mcp_ghidra.py \
     /usr/local/lib/python3.12/dist-packages/bridge_mcp_ghidra.py
 RUN chmod 644 /usr/local/lib/python3.12/dist-packages/bridge_mcp_ghidra.py
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["client"]

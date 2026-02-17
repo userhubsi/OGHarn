@@ -31,8 +31,6 @@
       ]
     }
   },
-
-  "postCreateCommand": "pip install -r requirements.txt",
-
-  "overrideCommand": true
+  "overrideCommand": false,
+  "postStartCommand": "/entrypoint.sh client"
 }
