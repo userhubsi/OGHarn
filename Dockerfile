@@ -4,22 +4,14 @@
 FROM blacktop/ghidra:11 as Ghidra
 
 # --- Install GHydraMCP ---
-ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.1.0/GhydraMCP-v2.1.0-20251114-121920.zip \
+ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.2.0-rc.3/GhydraMCP-v2.2.0-rc.3-20260216-180506.zip \
     /tmp/GhydraMCP/GhydraMCP.zip
 
 RUN apt update && apt install -y unzip
 
 RUN unzip /tmp/GhydraMCP/GhydraMCP.zip -d /tmp/GhydraMCP \
-    && mv /tmp/GhydraMCP/GhydraMCP /ghidra/Ghidra/Features/GhydraMCP \
+    && mv /tmp/GhydraMCP/GhydraMCP /ghidra/Ghidra/Extensions/GhydraMCP \
     && rm -rf /tmp/GhydraMCP
-
-WORKDIR /ghidra/Ghidra/Features/GhydraMCP
-# Fix Manifest, enables loading the module
-RUN echo "MODULE.NAME=GhydraMCP" > Module.manifest \
-    && echo "ID=GhydraMCP" >> Module.manifest \
-    && echo "MODULE.TYPE=Plugin" >> Module.manifest \
-    && echo "description=A multi-headed REST interface for Ghidra" >> Module.manifest \
-    && echo "Bundle-SymbolicName=GhydraMCP" >> Module.manifest
 #-------------------------------------------------- 
 # OGHarn
 #-------------------------------------------------- 
@@ -81,9 +73,13 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 RUN pip3 install -r requirements.txt
 
 # Add ghidra-bridge globally
-ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.1.0/bridge_mcp_hydra.py \
+ADD https://github.com/starsong-consulting/GhydraMCP/releases/download/v2.2.0-rc.3/bridge_mcp_hydra.py \
     /usr/local/lib/python3.12/dist-packages/bridge_mcp_hydra.py
 RUN chmod 644 /usr/local/lib/python3.12/dist-packages/bridge_mcp_hydra.py
+
+# Add ghydra client
+RUN git clone https://github.com/starsong-consulting/GhydraMCP.git /opt/ghydra && \
+    pip install /opt/ghydra --no-deps
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["client"]

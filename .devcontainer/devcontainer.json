@@ -31,6 +31,6 @@
       ]
     }
   },
-  "overrideCommand": false,
-  "postStartCommand": "/entrypoint.sh client"
+  "overrideCommand": true,
+  "postAttachCommand": "/entrypoint.sh client"
 }
