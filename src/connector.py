@@ -17,6 +17,9 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = "8192"
 DEFAULT_TIMEOUT = 30
 
+class TypeProbeError(Exception):
+    """Raised when the Ghidra server fails to probe a type's size"""
+    pass
 
 class BaseType(Enum):
     PRIMITIVE = auto()
@@ -54,51 +57,62 @@ class Connector():
         self.functions: dict[str, GenericType] = dict()
 
         # initialize defaults
-        self.addr_width = self._probe_type_size("void *")
+        try:
+            self.addr_width = self._probe_type_size("void *")
+        except TypeProbeError:
+            log.critical("Failed to determine address width.")
+            return
         self._populate_struct_types()
 
-    def _get(self, endpoint: str, params: dict = None):
-        """
-        Easy way to get results from GET requests to the Ghidra Server.
 
-        :param str endpoint: endpoint of the Ghidra Server
-        :param str params: params for the GET request
-        :return: result of the GET request.
-        :rtype: dict | list (depending on the request), None on Failure
-        """
-        log.debug(f"GET request to {endpoint}")
-        response = self.client.get(endpoint=endpoint, params=params)
+    def _request(self, method: str, endpoint: str, **kwargs):
+        """Unified request handler"""
+        log.debug(f"{method} request to {endpoint}")
+
+        # Dispatch to the correct client method
+        client_func = getattr(self.client, method.lower())
+        response = client_func(endpoint=endpoint, **kwargs)
+
+        if not response.get("success", False):
+            raise GhidraAPIError(f"Request to '{endpoint}' reported failure.")
+
+        return response.get("result")
+
+
+    def _probe_type_size(self, ty: str):
+        struct_name = "TypeProbe_Temp"
+        struct_created = False
+        
         try: 
-            if response.get("success", False):
-                return response.get("result", None)
-            log.error(f"GET request to endpoint '{endpoint}' failed.")
-            return None
-        except (GhidraAPIError, GhidraConnectionError) as e:
-            log.error(f"GET request to endpoint '{endpoint}' failed: {e}")
-            return None
+            # 1. Create tmp struct
+            self._request("POST", "structs/create", data=json.dumps({"name": struct_name}))
+            struct_created = True
 
-    def _post(self, endpoint: str, data: dict):
-        """
-        Easy way to get results from POST requests to the Ghidra Server.
+            # 2. Add types to tmp struct
+            self._request("POST", "structs/addfield", data=json.dumps({
+                "struct": struct_name, "fieldName": ty, "fieldType": ty
+            }))
 
-        :param str endpoint: endpoint of the Ghidra Server
-        :param dict data: dict representing data for the POST request
-        :return: result of the GET request.
-        :rtype: dict | list (depending on the request), None on Failure
-        """
-        log.debug(f"POST request to {endpoint}")
-        response = self.client.post(endpoint=endpoint, data=json.dumps(data))
-        try: 
-            if response.get("success", False):
-                return response.get("result", None)
-            log.error(f"POST request to endpoint '{endpoint}' failed.")
-            return None
-        except (GhidraAPIError, GhidraConnectionError) as e:
-            log.error(f"POST request to endpoint '{endpoint}' failed: {e}")
-            return None
+            # 3. Read struct 
+            response = self._request("GET", "structs", params={"name": struct_name})
+            struct_field = response.get("fields")[0]
+            return struct_field.get("length", 0)
+
+        except (GhidraConnectionError, GhidraAPIError) as e:
+            log.error(f"Failed to probe type `{ty}`: {e}")
+            raise TypeProbeError(f"Could not determine size for '{ty}'") from e
+
+        finally:
+            # 4. Delete struct if created successfully
+            if struct_created:
+                try:
+                    self._request("POST", "structs/delete", data=json.dumps({"name": struct_name}))
+                except:
+                    log.error(f"Failed to delete temp struct.")
+
 
     def _populate_struct_types(self):
-        response = self._get("structs")
+        response = self._request("GET", "structs")
         if response is None:
             log.critical("Failed to populate structs.")
             return
@@ -115,7 +129,7 @@ class Connector():
         # Update all struct fields
         for struct_info in response:
             struct_name = struct_info["name"]
-            detail_response = self._get(struct_info["_links"]["self"]["href"])
+            detail_response = self._request("GET", struct_info["_links"]["self"]["href"])
             if detail_response is None:
                 log.error(f"Failed to populate fields for struct `{struct_info["name"]}`.")
                 continue
@@ -123,48 +137,6 @@ class Connector():
                 ty = field_info["type"]
                 field = (ty, self.str_to_type(ty))
                 self.types[struct_name].fields.append(field)
-
-
-    def _probe_type_size(self, ty: str):
-        struct_name = "TypeProbe_Temp"
-        
-        try: 
-            # 1. Create tmp struct
-            data = {
-                "name": struct_name,
-                "description": "Temporary struct to probe type sizes"
-            }
-            response = self._post(endpoint="structs/create", data=data)
-            if response is None:
-                raise GhidraConnectionError("endpoint: structs/create")
-            
-            # 2. Add types to tmp struct
-            data = {
-                "struct": struct_name,
-                "fieldName": ty,
-                "fieldType": ty,
-            }
-            response = self._post("structs/addfield", data=data)
-            if response is None:
-                raise GhidraConnectionError("endpoint: structs/addfield")
-
-            # 3. Read struct 
-            response = self._get("structs", params={"name": struct_name})
-            if response is None:
-                raise GhidraConnectionError("endpoint: structs")
-            struct_field = response.get("fields")[0]
-            ty_size = struct_field.get("length", 0)
-        except (GhidraConnectionError, GhidraAPIError) as e:
-            log.error(f"Failed to probe type `{ty}`: {e}")
-            return -1
-        finally:
-            # 4. Delete struct
-            response = self._post("structs/delete", data={"name": struct_name})
-            if response is None:
-                log.warning(f"Failed to delete temp struct.")
-        
-        # 5. Return size of probed type
-        return ty_size
 
 
     def str_to_type(self, decl_str: str) -> 'GenericType':
@@ -189,7 +161,7 @@ class Connector():
                 remaining_type: str = type_name + "".join(remaining_indirection_list)
 
                 # Get indirection type
-                indirection_type_pattern: str = r"^\[(?P<length>\d+)\]$"
+                indirection_type_pattern: str = r"^\[u(?P<length>\d+)\]$"
                 array_match = re.match(indirection_type_pattern, indirection)
                 length = int(array_match.group("length")) if array_match else None
 
@@ -200,12 +172,15 @@ class Connector():
                     size = self.addr_width,
                     array_count= length,
                 )
+                return self.types[decl_str]
 
             # PRIMITIVE
-            size = self._probe_type_size(decl_str)
-            if size < 0:
+            try:
+                size = self._probe_type_size(decl_str)
+            except TypeProbeError:
                 log.warning(f"Failed to determine size for type `{decl_str}`!\n  -> defaulting to {self.addr_width}.")
                 size = self.addr_width
+
             self.types[decl_str] = GenericType(
                 name=decl_str,
                 base_type=BaseType.PRIMITIVE,
@@ -222,35 +197,40 @@ class Connector():
         considered, since they define the public API of the library.
         """
         # Get export symbols
-        response = self._get("symbols/export")
-        if response is None:
-            log.critical("Failed to fetch export symbols!")
-            return
-        exports: list[str] = [symbol["name"] for symbol in response]
+        try:
+            response = self._request("GET", "symbols/export")
+            exports: set[str] = {symbol["name"] for symbol in response}
 
-        # Get functions
-        response = self._get("functions")
-        if response is None:
-            log.critical("Failed to fetch functions!")
-            return
-        
-        # Filter export functions and fetch more info
-        function: dict
-        for function in response:
-            if function["name"] in exports:
-                function_details = self._get(function["_links"]["self"]["href"])
-                if function_details is None:
-                    log.error(f"Could not create function `{function["name"]}`: Failed to fetch details!")
+            # Get functions
+            response = self._request("GET", "functions")
+            
+            # Filter export functions and fetch more info
+            function: dict
+            for function in response:
+                # no export function
+                if not function["name"] in exports:
+                    continue
+                
+                # export function
+                try:
+                    function_details = self._request("GET", function["_links"]["self"]["href"])
+                    name = function_details["name"]
+                    returnty = self.str_to_type(function_details["returnType"])
+                    args: list['GenericType'] = [self.str_to_type(p["dataType"]) for p in function_details["parameters"]]
+
+                except (GhidraAPIError, GhidraConnectionError) as e:
+                    log.error(f"Network error fetching details for function '{function["name"]}'")
                     continue
 
-                name = function_details["name"]
-                returnty = self.str_to_type(function_details["returnType"])
-                args: list['GenericType'] = []
-                for param in function_details["parameters"]:
-                    args.append(self.str_to_type(param["dataType"]))
+                except TypeProbeError:
+                    log.error(f"Type resolution failed for function '{name}'")
+                    continue
 
                 self.functions[name] = engine.Function(
                         name=name,
                         mult_args=args,
                         mult_ret=returnty
                     )
+        except (GhidraAPIError, GhidraConnectionError) as e:
+            log.error(f"Failed to fetch functions for program.")
+            return
