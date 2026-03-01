@@ -55,6 +55,12 @@ class Connector():
         self.client: GhidraHTTPClient = GhidraHTTPClient(host, port, timeout)
         self.types: dict[str, GenericType] = dict()
         self.functions: dict[str, GenericType] = dict()
+        self.macros: dict[str, int] = dict()
+        self.enums: dict[str, dict[str, int]] = dict()
+        self.fps: dict[str, GenericType] = dict()
+
+        # Dummy members
+        self.aliases = []
 
         # initialize defaults
         try:
@@ -234,3 +240,11 @@ class Connector():
         except (GhidraAPIError, GhidraConnectionError) as e:
             log.error(f"Failed to fetch functions for program.")
             return
+
+
+    def extractArtifacts(self):
+        self.get_functions()
+
+        function_list: list[engine.Function] = [f for f in self.functions.values()]
+
+        return function_list, self.macros, self.enums, self.fps, self.aliases
