@@ -722,7 +722,7 @@ if __name__ == "__main__":
                 exit()
 
     connector_kwargs = {}
-    connector_kwargs['file'] = args.ghidra_file
+    connector_kwargs['program_path'] = args.ghidra_file
     if args.host: connector_kwargs['host'] = args.host
     if args.port: connector_kwargs['port'] = args.port
     if args.timeout: connector_kwargs['timeout'] = args.timeout

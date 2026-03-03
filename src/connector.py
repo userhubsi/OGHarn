@@ -1,7 +1,7 @@
 import bridge_mcp_hydra as hydra
 import re
 import logging
-import engine
+from definitions import Function
 import json
 import requests
 from dataclasses import dataclass, field
@@ -51,7 +51,7 @@ class GenericType:
             
 
 class Connector():
-    def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT, timeout=DEFAULT_TIMEOUT):
+    def __init__(self, program_path: str, host=DEFAULT_HOST, port=DEFAULT_PORT, timeout=DEFAULT_TIMEOUT):
         self.client: GhidraHTTPClient = GhidraHTTPClient(host, port, timeout)
         self.types: dict[str, GenericType] = dict()
         self.functions: dict[str, GenericType] = dict()
@@ -60,16 +60,30 @@ class Connector():
         self.fps: dict[str, GenericType] = dict()
 
         # Dummy members
-        self.aliases = []
+        self.aliases = dict()
+
+        # Open Program
+        self.open_and_analyze(program_path)
 
         # initialize defaults
         try:
+            self.addr_width = 8
             self.addr_width = self._probe_type_size("void *")
         except TypeProbeError:
             log.critical("Failed to determine address width.")
             return
         self._populate_struct_types()
 
+    def open_and_analyze(self, program_path: str):
+        try:
+            self._request("POST", "project/open", data=json.dumps({"path": program_path}))
+            
+            # NOTE: This currently fails in GHYDRA. Hopefully some time in the future this will work.
+            # Server still responds with success.
+            self._request("POST", "analysis/run", data=json.dumps({"background": "False"}))
+        except Exception as e:
+            log.critical(f"Failed to open '{program_path}' in loded ghidra project: {e}")
+            exit()
 
     def _request(self, method: str, endpoint: str, **kwargs):
         """Unified request handler"""
@@ -105,7 +119,7 @@ class Connector():
             return struct_field.get("length", 0)
 
         except (GhidraConnectionError, GhidraAPIError) as e:
-            log.error(f"Failed to probe type `{ty}`: {e}")
+            log.debug(f"Failed to probe type `{ty}`: {e}")
             raise TypeProbeError(f"Could not determine size for '{ty}'") from e
 
         finally:
@@ -148,7 +162,7 @@ class Connector():
     def str_to_type(self, decl_str: str) -> 'GenericType':
         # Unknown Type: Create new one
         if decl_str not in self.types:
-            log.info(f"Fetching type: {decl_str}")
+            log.debug(f"Fetching type: {decl_str}")
             # POINTER | ARRAY
             pointer_type_pattern = r"^\s*(?P<type>\w+)\s*(?P<suffix>(\[\d+\]|\*)+)$"
             pointer_type_match = re.match(pointer_type_pattern, decl_str)
@@ -232,7 +246,7 @@ class Connector():
                     log.error(f"Type resolution failed for function '{name}'")
                     continue
 
-                self.functions[name] = engine.Function(
+                self.functions[name] = Function(
                         name=name,
                         mult_args=args,
                         mult_ret=returnty
@@ -245,6 +259,6 @@ class Connector():
     def extractArtifacts(self):
         self.get_functions()
 
-        function_list: list[engine.Function] = [f for f in self.functions.values()]
+        function_list: list[Function] = [f for f in self.functions.values()]
 
         return function_list, self.macros, self.enums, self.fps, self.aliases
