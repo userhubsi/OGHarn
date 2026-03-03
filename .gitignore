@@ -8,4 +8,4 @@
 /extras/llvm.sh
 /extras/multiplier
 **/__pycache__
-.venv
+ghidra_projects

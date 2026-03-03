@@ -4,21 +4,9 @@
   "service": "ogharn",
   "workspaceFolder": "/OGHarn",
 
-  "containerEnv": {
-    // We hardcode the system paths + your new paths to avoid interpolation errors
-    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/OGHarn/extras/multiplier/install/bin:/AFLplusplus:/OGHarn/src",
-
-    // This makes 'import multiplier' work in your .venv
-    "PYTHONPATH": "/OGHarn/extras/multiplier/lib/python3.12/site-packages:/OGHarn/src",
-
-    // Required for the Multiplier binaries to find their shared libraries
-    "LD_LIBRARY_PATH": "/OGHarn/extras/multiplier/lib"
-  },
-
   "customizations": {
     "vscode": {
       "settings": {
-        "python.defaultInterpreterPath": "/OGHarn/extras/.venv/bin/python",
         "python.terminal.activateEnvironment": true
       },
       "extensions": [
@@ -27,7 +15,6 @@
         "eamodio.gitlens",
         "DavidAnson.vscode-markdownlint",
         "ms-python.debugpy",
-        "ms-python.vscode-python-envs"
       ]
     }
   },
