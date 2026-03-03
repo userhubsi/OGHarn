@@ -2,7 +2,7 @@
 
 import engine
 import harness_builder
-import process_mx
+import connector
 import os
 import sys
 import time
@@ -14,7 +14,10 @@ import argparse
 import pathlib
 import subprocess
 import random
+import logging
+from rich.logging import RichHandler
 
+log = logging.getLogger(__name__)
 
 def dump_potential_args(functions):
     arg_dump = open(f"{output_dir}/debug-info/log_call_site_params.txt", "w")
@@ -49,7 +52,7 @@ def dump_dependencies(api_funcs):
 
 # Dumps all relevant data in terms of function definitions, aliases, etc.
 def dump_definitions(functions, macros, enums, function_pointers, aliases, compatible):
-    function_dump = open(f"{output_dir}/debug-info/log_multiplier.txt", "w")
+    function_dump = open(f"{output_dir}/debug-info/log_ghidra.txt", "w")
 
     function_dump.write("\nAuxiliary Functions:\n")
     for api_func in functions.auxiliaryFunctions:
@@ -565,8 +568,18 @@ if __name__ == "__main__":
         "-i",
         type=str,
         required=True,
-        help="Path to directory housing the user-provided Makefile, both seeds_ dirs, and the Multiplier generated db file.",
+        help="Path to directory housing the user-provided Makefile and both seeds_ dirs.",
     )
+    parser.add_argument(
+        "--ghidra-file",
+        "-g",
+        type=str,
+        required=True,
+        help="Path to file inside open ghidra project."
+    )
+    parser.add_argument("--host", type=str, help="Host address for Ghidra connector")
+    parser.add_argument("--port", type=int, help="Port for Ghidra connector")
+    parser.add_argument("--timeout", type=int, help="Timeout for Ghidra connector")
     parser.add_argument(
         "--output",
         "-o",
@@ -582,21 +595,6 @@ if __name__ == "__main__":
         help='Maximum functions to call per harness following "data entrypoint" routines.',
     )
     parser.add_argument(
-        "--mxdb",
-        "-m",
-        type=str,
-        required=True,
-        help="Path to Multiplier's generated .db database file.",
-    )
-    parser.add_argument(
-        "--headers",
-        "-h",
-        nargs="+",
-        action="append",
-        required=True,
-        help="Library headers to target, to be injected via #include in each harness.",
-    )
-    parser.add_argument(
         "--readhow",
         "-r",
         type=str,
@@ -609,20 +607,14 @@ if __name__ == "__main__":
         "-d",
         action="store_true",
         help="Report the following information from the harnessing campaign:\n\tFailed harnesses and why they failed.\
-                        \n\tSuccessfully-generated harnesses.\n\tInferred function-to-function dependencies.\n\tMultiplier-found declarations, typedef aliases, function pointers, enums, and macros.\
-                        \n\tFunctions that were successfully harnessed.\n\tstatistics of the harness generation campaign.\n\tValues found from call-site tracking using Multiplier.",
+                        \n\tSuccessfully-generated harnesses.\n\tInferred function-to-function dependencies.\n\ghidra-found declarations, typedef aliases, function pointers, enums, and macros.\
+                        \n\tFunctions that were successfully harnessed.\n\tstatistics of the harness generation campaign.",
     )
     parser.add_argument(
         "--execute_both",
         "-e",
         action="store_true",
         help="Run harnesses both dynamically/statically linked. Useful for linker-related crashes.",
-    )
-    parser.add_argument(
-        "--recurse_headers",
-        "-x",
-        action="store_true",
-        help="Recursively parse all headers. Useful if compiling needs extra dependencies.",
     )
     parser.add_argument(
         "--fast_mode",
@@ -666,21 +658,32 @@ if __name__ == "__main__":
         action="store_true",
         help="Arg resolution via deeper auxiliary sequences. Adds significant cost to harnessing.",
     )
+    parser.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
+
     # setting default vals
+    # Since we do not know extra headers, we operate solely on these.
     includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>"]
     fuzzDataType = "CHARACTER_S"
     args = parser.parse_args()
 
+    # Setup logging
+    if args.verbose == 0:
+        log_level = logging.WARNING
+    elif args.verbose == 1:
+        log_level = logging.INFO
+    else:
+        log_level = logging.DEBUG
+    logging.basicConfig(
+        level=log_level,
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(rich_tracebacks=True, markup=True)]
+    )
+
     numfuncs = args.numfuncs
-
-    if not args.headers[0]:
-        print("Please supply the header files you want to explore")
-
-    includes += ["<" + x + ">" for x in args.headers[0]]
-
     valid_readhow = args.readhow in ["b", "buf", "f", "file"]
     if not valid_readhow:
-        print("WARNING: readhow argument not valid, exiting.")
+        log.critical("readhow argument not valid, exiting.")
         exit()
 
     read_from_buffer = True if args.readhow in ["b", "buf"] else False
@@ -698,7 +701,7 @@ if __name__ == "__main__":
     try:
         input_dir = os.path.abspath(args.input)
     except Exception:
-        print("WARNING: Failed to find the provided input directory, exiting.")
+        log.critical("WARNING: Failed to find the provided input directory, exiting.")
         exit()
 
     # get absolute path to output directory relative to to current working directory.
@@ -710,27 +713,35 @@ if __name__ == "__main__":
         ]:  # if the only thing that exists in the output directory is gen, just get rid of it.
             shutil.rmtree(output_dir)
         else:
-            overwrite = input(
-                "WARNING: The provided output directory already contains artifacts from a previous harness generation trial. Are you sure you want to overwrite this? (y/n)\n"
-            )
+            log.warning("The provided output directory already contains artifacts from a previous harness generation trial.")
+            overwrite = input("Are you sure you want to overwrite this? (y/n)\n")
             if overwrite in ["y", "yes"]:
                 shutil.rmtree(output_dir)
             else:
-                print("Declined to overwrite output directory, exiting.")
+                log.info("Declined to overwrite output directory, exiting.")
                 exit()
 
-    index = process_mx.Index_Target_Header(
-        args.mxdb, args.headers[0], args.recurse_headers
-    )
-    function_list, macros, enums, fps, aliases = index.extractArtifacts()
-    print("Finished Indexing")
+    connector_kwargs = {}
+    connector_kwargs['file'] = args.ghidra_file
+    if args.host: connector_kwargs['host'] = args.host
+    if args.port: connector_kwargs['port'] = args.port
+    if args.timeout: connector_kwargs['timeout'] = args.timeout
+
+    connection = connector.Connector(**connector_kwargs)
+
+    function_list, macros, enums, fps, aliases = connection.extractArtifacts()
+    log.info("Extracted Artifacts")
+
     comp_str_aliases = {}
     comp_mult_aliases = {}
 
     os.makedirs(f"{output_dir}/gen")
 
+    # NOTE: CheckCompatibility relies on index from the old index class.
+    # This is now replaced by the connector itself.
+    # TODO: CheckCompatibility must correctly use connectro instead of index.index.
     compatibility = engine.CheckCompatibility(
-        index.index, aliases, enums, args.target_func, track_params, allow_consts
+        connection, aliases, enums, args.target_func, track_params, allow_consts
     )
 
     functions = engine.APIfunctions()
@@ -752,7 +763,7 @@ if __name__ == "__main__":
         dump_dependencies(functions)
         if track_params:
             dump_potential_args(functions)
-    print("Finished building dependencies")
+    log.info("Built dependencies")
 
     shutil.copytree(
         f"{input_dir}/seeds_valid", f"{input_dir}/seeds_validcp", dirs_exist_ok=True
@@ -761,6 +772,9 @@ if __name__ == "__main__":
         f"{input_dir}/seeds_invalid", f"{input_dir}/seeds_invalidcp", dirs_exist_ok=True
     )
 
+    # NOTE: This may need to be adjusted to correctly link against the target binary.
+    # For this purpose we need to know the binary file of the library.
+    # TODO: pass ghidra-file or other find other way to find the correct binary file to link against.
     compiler = engine.CompileHarness(
         input_dir,
         output_dir,
@@ -797,7 +811,7 @@ if __name__ == "__main__":
             for s in currSeq:
                 init_sequences.append(s)
 
-    print("Finished determining initialization routines, moving onto setup routines")
+    log.info("Determined initialization routines, moving onto setup routines")
 
     if args.target_func:
         begin_harnessing_target(
