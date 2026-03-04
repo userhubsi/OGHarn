@@ -119,7 +119,7 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
 
 
 def handle_interrupt(sig, frame):
-    print(
+    log.info(
         "\nCtrl+C pressed! Terminating the process. Please be patient as the minimized harness corpus is generated."
     )
     # sleeping for a sec to let any other subprocesses finish
@@ -128,7 +128,7 @@ def handle_interrupt(sig, frame):
         exit_routine()
     # if an exit occurs before the compiler is defined, an exception occurs, we catch that
     except Exception as e:
-        print(f"An exception occurred: {e}")
+        log.warning(f"An exception occurred: {e}")
     os._exit(0)
 
 
@@ -220,7 +220,7 @@ def getBestHarnesses(compiler, heap, limit, final_corp=False):
             currDiff = len(sequence.bitmap.difference(currBitmap))
             diff_dict.setdefault(currDiff, []).append(sequence)
         if not len(diff_dict.keys()):
-            print("WARNING: No harnesses with input-dependent coverage found")
+            log.warning("No harnesses with input-dependent coverage found")
             return heap
         max_diff = max(diff_dict.keys())
         if max_diff > 0:
@@ -473,7 +473,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
                     compiler.updateRoutineLogs(s)
 
     if not compiler.func_targets and not len(routine_sequences):
-        print(
+        log.warning(
             "No successful setup routines detected using strict buffer types, moving onto relaxed types"
         )
         argBuilder.current_setup_restrictions = 2  # change how we want to restrict the injection of fuzzing data, this allows (void*) casts
@@ -495,7 +495,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
                         compiler.updateRoutineLogs(s)
 
     if not compiler.func_targets and not len(routine_sequences):
-        print(
+        log.warning(
             "No successful setup routines detected using relaxed buffer types, moving onto exploring struct properties"
         )
         argBuilder.current_setup_restrictions = 3  # change how we want to restrict the injection of fuzzing data, this allows struct property setting
@@ -526,10 +526,10 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
 
     if not len(routine_sequences):
         if not len(uninteresting_setup_routines):
-            print("No valid setup routines detected")
+            log.warning("No valid setup routines detected")
             exit()
         else:
-            print(
+            log.warning(
                 "No setup routines with input-dependent coverage, further exploring function calls\n"
             )
             routine_sequences = uninteresting_setup_routines
@@ -545,7 +545,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
             compiler.finalizeRoutineLogs(seq)
         compiler.sumRoutineLog()
         print("")
-        print(
+        log.info(
             "Finished determining setup routines, moving onto additional function calls"
         )
         for seq in bestSequences:
@@ -553,7 +553,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
             seq.setupLen = len(seq.sequenceMembers)
             generateHarnesses(seq, seq.sequenceMembers[-1].name)
 
-    print("finished harness generation, beginning edge optimization")
+    log.info("finished harness generation, beginning edge optimization")
     compiler.currIterSuccesses = []
     exit_routine()
 
@@ -662,7 +662,7 @@ if __name__ == "__main__":
 
     # setting default vals
     # Since we do not know extra headers, we operate solely on these.
-    includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>"]
+    includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>, <stdbool.h>"]
     fuzzDataType = "CHARACTER_S"
     args = parser.parse_args()
 
