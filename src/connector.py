@@ -68,7 +68,7 @@ class Connector():
         # initialize defaults
         try:
             self.addr_width = 8
-            self.addr_width = self._probe_type_size("void *")
+            #self.addr_width = self._probe_type_size("void *")
         except TypeProbeError:
             log.critical("Failed to determine address width.")
             return
@@ -195,11 +195,13 @@ class Connector():
                 return self.types[decl_str]
 
             # PRIMITIVE
-            try:
-                size = self._probe_type_size(decl_str)
-            except TypeProbeError:
-                log.warning(f"Failed to determine size for type `{decl_str}`!\n  -> defaulting to {self.addr_width}.")
-                size = self.addr_width
+
+            # try:
+            #     size = self._probe_type_size(decl_str)
+            # except TypeProbeError:
+            #     log.warning(f"Failed to determine size for type `{decl_str}`!\n  -> defaulting to {self.addr_width}.")
+            #     size = self.addr_width
+            size = self.addr_width # We do not actually need this
 
             self.types[decl_str] = GenericType(
                 name=decl_str,
@@ -218,7 +220,7 @@ class Connector():
         """
         # Get export symbols
         try:
-            response = self._request("GET", "symbols/export")
+            response = self._request("GET", "symbols/exports")
             exports: set[str] = {symbol["name"] for symbol in response}
 
             # Get functions
@@ -229,6 +231,10 @@ class Connector():
             for function in response:
                 # no export function
                 if not function["name"] in exports:
+                    continue
+
+                # skip compiler, linker, and standard library internal functions
+                if function["name"].startswith("_"):
                     continue
                 
                 # export function
