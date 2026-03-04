@@ -662,7 +662,7 @@ if __name__ == "__main__":
 
     # setting default vals
     # Since we do not know extra headers, we operate solely on these.
-    includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>, <stdbool.h>"]
+    includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>", "<stdbool.h>"]
     fuzzDataType = "CHARACTER_S"
     args = parser.parse_args()
 
