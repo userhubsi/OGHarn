@@ -2,7 +2,6 @@ import itertools
 from copy import deepcopy
 import ogharn
 import random
-import multiplier as mx
 from engine import (
     SequenceMember,
     literal_arg,
@@ -12,6 +11,7 @@ from engine import (
     fuzz_buffer_arg,
     multiplier_type,
 )
+import connector
 
 
 """Builds the arguments for a function call in a sequence. This only initialized once at the beginning of the driver of the process."""
@@ -45,14 +45,15 @@ class Harness_Builder:
         # extra info
         self.macroVals = [0, 1, -1, 64]
         self.buffer_types = [
-            "CHARACTER_S",
-            "CHARACTER_U",
-            "UINT",
-            "VOID",
-            "U_CHAR",
-            "S_CHAR",
-            "uintptr_t",
-            "Bytef",
+            "char",
+            "unsigned char",
+            "signed char",
+            "void",
+            "int",
+            "uint8_t",
+            "int8_t",
+            "byte",
+            "undefined1",
         ]
         self.auxiliary_functions = dict()
         self.harnessed_funcs = set()
@@ -989,7 +990,7 @@ class Harness_Builder:
             decl = f"{self.compatibility.resolve_type(arg_type)[:-1]} {name};\n"
         mem = f"\t{name}{op}{buf_field[0]} = malloc(size);\n"
         var_init = decl + mem
-        if isinstance(arg_type.internal_type, mx.ast.RecordType):
+        if arg_type.internal_type.base_type == connector.BaseType.STRUCT:
             var_init = "struct " + var_init
         setup = f"memcpy({name}{op}{buf_field[0]}, fuzzData, size);\n"
         if size_field:
@@ -1057,7 +1058,7 @@ class Harness_Builder:
             elif isinstance(args, define_new_val_arg):
                 curr_arg = currFunction.mult_args[argIndex]
                 resolved_type = self.compatibility.resolve_type(curr_arg)
-                if isinstance(curr_arg.internal_type, mx.ast.RecordType):
+                if curr_arg.internal_type.base_type == connector.BaseType.STRUCT:
                     resolved_type = "struct " + resolved_type
                 if curr_arg.pointers and curr_arg.base_type not in self.buffer_types:
                     currSequence.variablesToInitialize[currFunction.name].append(
