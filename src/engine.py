@@ -1,7 +1,8 @@
+import connector
+from definitions import Function
 import cfile as C
 import shutil
 from copy import deepcopy
-import multiplier as mx
 import random
 import string
 import subprocess
@@ -9,6 +10,7 @@ import time
 import pathlib
 import os
 import sys
+import logging
 
 """Represents a function contained in the header file of an api:
     -name represents the name of the function
@@ -17,30 +19,7 @@ import sys
     -statusCheck represents whether the variable this function is set to needs to be compared with another value after the function call
     -statusCheckComparison represents the value the variable should be compared with if the statusCheck parameter is true"""
 
-
-class Function:
-    def __init__(self, name, mult_args, mult_ret, category="processing"):
-        self.name = name
-        self.category = category
-        self.mult_args = mult_args
-        self.mult_ret = mult_ret
-        self.dependencies = []
-        self.reverseDependencies = []
-        self.ret_status_check = "no-check", None
-        self.potential_arguments = [set() for i in range(0, len(self.mult_args))]
-        self.fuzz_args = dict()
-
-    def addDependency(self, dependency):
-        self.dependencies.append(dependency)
-
-    def addReverseDependency(self, dependency):
-        self.reverseDependencies.append(dependency)
-
-    def __str__(self):
-        retstring = self.name + "\nDependencies:\n"
-        for dep in self.dependencies:
-            retstring += str(dep) + "\n"
-        return retstring[:-1]
+log = logging.getLogger(__name__)
 
 
 class APIfunctions:
@@ -251,21 +230,20 @@ class fuzz_struct_arg:
 
 class CheckCompatibility:
     def __init__(
-        self, index, mult_aliases, enums, target_func, track_params, allow_consts
+        self, connection, mult_aliases, enums, target_func, track_params, allow_consts
     ):
         self.buffer_types = [
-            "CHARACTER_S",
-            "CHARACTER_U",
-            "UINT",
-            "VOID",
-            "U_CHAR",
-            "S_CHAR",
-            "uintptr_t",
+            "char",
+            "unsigned char",
+            "signed char",
+            "void",
+            "int",
             "uint8_t",
-            "Byte",
-            "SHORT",
+            "int8_t",
+            "byte",
+            "undefined1"
         ]
-        self.index = index
+        self.connection = connection
         self.mult_aliases = mult_aliases
         self.enums = enums
         self.target_func = target_func
@@ -306,49 +284,49 @@ class CheckCompatibility:
             self.type_map[split_line[0].strip()] = split_line[1].strip()
 
     def initializeIntAlias(self):
-        if "INT" not in self.mult_aliases:
-            self.mult_aliases["INT"] = set()
-        intlist = ["U_INT", "INT128", "U_INT128", "U_INT"]
+        if "int" not in self.mult_aliases:
+            self.mult_aliases["int"] = set()
+        intlist = ["unsigned int", "uint32_t", "int32_t", "dword", "undefined4"]
         for intval in intlist:
-            self.mult_aliases["INT"].add(intval)
+            self.mult_aliases["int"].add(intval)
             if intval not in self.mult_aliases:
-                self.mult_aliases[intval] = set(["INT"])
+                self.mult_aliases[intval] = set(["int"])
             else:
-                self.mult_aliases[intval].add("INT")
+                self.mult_aliases[intval].add("int")
 
-        if "LONG" not in self.mult_aliases:
-            self.mult_aliases["LONG"] = set()
-        longlist = ["U_LONG", "uLongf", "uLong"]
+        if "long" not in self.mult_aliases:
+            self.mult_aliases["long"] = set()
+        longlist = ["unsigned long", "uing64_t", "int64_t", "qword", "undefined8"]
         for longval in longlist:
-            self.mult_aliases["LONG"].add(longval)
+            self.mult_aliases["long"].add(longval)
             if longval not in self.mult_aliases:
-                self.mult_aliases[longval] = set(["LONG"])
+                self.mult_aliases[longval] = set(["long"])
             else:
-                self.mult_aliases[longval].add("LONG")
+                self.mult_aliases[longval].add("long")
 
     def initializeCharAlias(self):
-        if "CHARACTER_S" not in self.mult_aliases:
-            self.mult_aliases["CHARACTER_S"] = set()
-        strlist = ["CHARACTER_U", "U_CHAR", "S_CHAR"]
+        if "char" not in self.mult_aliases:
+            self.mult_aliases["char"] = set()
+        strlist = ["unsigned char", "signed char", "uint8_t", "int8_t", "byte", "undefined1"]
         for strval in strlist:
-            self.mult_aliases["CHARACTER_S"].add(strval)
+            self.mult_aliases["char"].add(strval)
             if strval not in self.mult_aliases:
-                self.mult_aliases[strval] = set(["CHARACTER_S"])
+                self.mult_aliases[strval] = set(["char"])
             else:
-                self.mult_aliases[strval].add("CHARACTER_S")
+                self.mult_aliases[strval].add("char")
 
     def checkrets(self, functions):
         for func in functions:
             check = None
             if func.mult_ret.pointers:
                 check = "isnot-null"
-            elif func.mult_ret == "BOOL":
+            elif func.mult_ret == "bool":
                 check = "isnot-false"
-            elif func.mult_ret == "VOID":
+            elif func.mult_ret == "void":
                 check = "-"
             elif (
-                self.check_builtin_type_compatibility(func.mult_ret, "INT", "dummy")
-                or self.check_builtin_type_compatibility(func.mult_ret, "LONG", "dummy")
+                self.check_builtin_type_compatibility(func.mult_ret, "int", "dummy")
+                or self.check_builtin_type_compatibility(func.mult_ret, "long", "dummy")
                 or self.check_builtin_type_compatibility(
                     func.mult_ret, "size_t", "dummy"
                 )
@@ -382,7 +360,7 @@ class CheckCompatibility:
                     aliases = self.get_aliases(mult_arg_obj)
                     void_base = False
                     for a in aliases:
-                        if type(a) is not str and a.base_type == "VOID":
+                        if type(a) is not str and a.base_type == "void":
                             void_base = True
                     fuzz_arg = fuzz_buffer_arg(
                         mult_arg_obj,
@@ -441,11 +419,11 @@ class CheckCompatibility:
         # determine if a status check on the returned value must be made
         if function.mult_ret.pointers:
             function.ret_status_check = ("!", None)
-        elif self.check_builtin_type_compatibility(function.mult_ret, "BOOL", "dummy"):
+        elif self.check_builtin_type_compatibility(function.mult_ret, "bool", "dummy"):
             function.ret_status_check = (None, None)
         elif (
-            self.check_builtin_type_compatibility(function.mult_ret, "INT", "dummy")
-            or self.check_builtin_type_compatibility(function.mult_ret, "LONG", "dummy")
+            self.check_builtin_type_compatibility(function.mult_ret, "int", "dummy")
+            or self.check_builtin_type_compatibility(function.mult_ret, "long", "dummy")
             or self.check_builtin_type_compatibility(
                 function.mult_ret, "size_t", "dummy"
             )
@@ -460,133 +438,90 @@ class CheckCompatibility:
         for func in function_list:
             if func.name in blacklist:
                 continue
+            log.debug(f"Processing func {func.name}")
             self.classify_function(api_functions, func)
         for function in api_functions.getAllFunctions():
             self.determine_status_check(function)
             if self.track_params:
-                TrackCallSites.determine_potential_function_args(self.index, function)
+                TrackCallSites.determine_potential_function_args(self.connection, function)
 
     #  base_type, pointers, const, consumes_fuzz, internal_type
-    def init_mult_type(self, curr_type, mult_type_obj):
-        if isinstance(curr_type, mx.ast.BuiltinType):
-            mult_type_obj.base_type = curr_type.builtin_kind.name
+    def init_mult_type(self, curr_type: connector.GenericType, mult_type_obj):
+        # Save a reference to the generic type wrapper instead of the raw AST
+        mult_type_obj.internal_type = curr_type
+        
+        # Handle Const Qualifier
+        if curr_type.is_const:
+            mult_type_obj.const = True
+
+        # CASE 1: Pointer
+        if curr_type.base_type == connector.BaseType.POINTER:
+            mult_type_obj.pointers += 1
+            # Recurse down to the pointee
+            return self.init_mult_type(curr_type.pointee, mult_type_obj)
+
+        # CASE 2: Array
+        # Arrays decay to pointers in most fuzzing contexts, logic similar to original ArrayType
+        elif curr_type.base_type == connector.BaseType.ARRAY:
+            mult_type_obj.pointers += 1
+            return self.init_mult_type(curr_type.pointee, mult_type_obj)
+
+        # CASE 3: Primitive (int, char, void, etc.)
+        elif curr_type.base_type == connector.BaseType.PRIMITIVE:
+            mult_type_obj.base_type = curr_type.name
+            
+            # Check if this is a buffer (e.g., char* or void*)
+            # Note: pointers were incremented in previous recursive calls
+            is_buffer_type = mult_type_obj.base_type in self.buffer_types
+            has_pointers = mult_type_obj.pointers > 0
+            
             mult_type_obj.consumes_fuzz = (
-                mult_type_obj.base_type in self.buffer_types and mult_type_obj.pointers,
+                is_buffer_type and has_pointers,
                 None,
                 None,
             )
-            mult_type_obj.internal_type = curr_type
             return mult_type_obj
-        # type has some sort of qualifier. unqualified_type field contains builtin type, pointer type, tagtype/typedef type
-        elif isinstance(curr_type, mx.ast.QualifiedType):
-            if curr_type.is_constant:
-                mult_type_obj.const = True
-            return self.init_mult_type(curr_type.unqualified_type, mult_type_obj)
-        # pointer
-        elif isinstance(curr_type, mx.ast.PointerType):
-            mult_type_obj.pointers += 1
-            return self.init_mult_type(curr_type.pointee_type, mult_type_obj)
-        # enum/typedef/record type
-        elif isinstance(curr_type, mx.ast.TagType) or isinstance(
-            curr_type, mx.ast.TypedefType
-        ):
-            # we still want to do checking here to see if this type could potentially consume fuzzer generated data
-            mult_type_obj.base_type = curr_type.declaration.name
-            mult_type_obj.internal_type = curr_type
-            if isinstance(curr_type.declaration, mx.ast.TypedefDecl):
-                if mult_type_obj.explore_recurse:
+
+        # CASE 4: Struct (Record)
+        elif curr_type.base_type == connector.BaseType.STRUCT:
+            mult_type_obj.base_type = curr_type.name
+            
+            # Logic to scan struct fields for potential fuzzing targets (buffers/sizes)
+            if mult_type_obj.explore_recurse:
+                buffer_field = []
+                size_field = []
+
+                for field_name, field_type in curr_type.fields:
+                    # Create a temporary multiplier object for the field
                     new_mult_arg = multiplier_type()
-                    new_mult_arg.explore_recurse = True
-                    new_mult_arg = self.init_mult_type(
-                        curr_type.declaration.underlying_type, new_mult_arg
-                    )
-                    if (
-                        new_mult_arg.base_type in self.buffer_types
-                        and mult_type_obj.pointers
+                    new_mult_arg.explore_recurse = False # Usually don't recurse deeply into nested structs
+                    
+                    # Recurse to analyze the field type
+                    new_mult_arg = self.init_mult_type(field_type, new_mult_arg)
+                    
+                    consumer, buf, size = new_mult_arg.consumes_fuzz
+
+                    # Check if the field is a direct buffer (char *)
+                    if consumer and not buf and not size:
+                        buffer_field.append((field_name, new_mult_arg))
+                    
+                    # Check if the field is a potential size variable (int/size_t)
+                    # Note: We pass "size" as the variable name to check compatibility
+                    elif self.check_builtin_type_compatibility(
+                        new_mult_arg, "int", "size"
                     ):
-                        mult_type_obj.consumes_fuzz = (True, None, None)
-                    elif new_mult_arg.consumes_fuzz[0]:
-                        mult_type_obj.consumes_fuzz = new_mult_arg.consumes_fuzz
-                    mult_type_obj.typedef_pointers = new_mult_arg.pointers
-                    # update typedef mapping for cases where typedef is outside of included headers, probably a better way to do this in the future
-                    self.update_aliases(
-                        mult_type_obj.base_type, curr_type.declaration.underlying_type
-                    )
+                        size_field.append((field_name, new_mult_arg))
+
+                # If this struct contains buffers we can fuzz, mark it
+                if len(buffer_field):
+                    mult_type_obj.consumes_fuzz = (True, buffer_field, size_field)
                     return mult_type_obj
-            elif isinstance(curr_type.declaration, mx.ast.RecordDecl):
-                if curr_type.declaration.is_struct and mult_type_obj.explore_recurse:
-                    buffer_field = []
-                    size_field = []
-                    for field in curr_type.declaration.fields:
-                        new_mult_arg = multiplier_type()
-                        new_mult_arg.explore_recurse = False
-                        new_mult_arg = self.init_mult_type(field.type, new_mult_arg)
-                        consumer, buf, size = new_mult_arg.consumes_fuzz
-                        # don't want to consider structs that hold structs that could have data injected
-                        if consumer and not buf and not size:
-                            buffer_field.append((field.name, new_mult_arg))
-                        elif self.check_builtin_type_compatibility(
-                            new_mult_arg, "INT", "size"
-                        ):
-                            size_field.append((field.name, new_mult_arg))
-                    if len(buffer_field):
-                        mult_type_obj.consumes_fuzz = (True, buffer_field, size_field)
-                        return mult_type_obj
-                return mult_type_obj
+            
             return mult_type_obj
-        # tracing ParenType arg, commonly leads to inline function pointer parameter
-        elif isinstance(curr_type, mx.ast.ParenType):
-            return self.init_mult_type(curr_type.inner_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.AttributedType):
-            return self.init_mult_type(curr_type.equivalent_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.UsingType):
-            return self.init_mult_type(curr_type.underlying_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.ComplexType):
-            # haven't tested handling this type yet
-            return self.init_mult_type(curr_type.element_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.DeducedType):
-            # haven't tested handling this type yet
-            return self.init_mult_type(curr_type.resolved_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.MacroQualifiedType):
-            # haven't tested handling this type yet
-            return self.init_mult_type(curr_type.resolved_type, mult_type_obj)
-        elif isinstance(curr_type, mx.ast.AdjustedType):
-            # haven't tested handling this type yet
-            return self.init_mult_type(curr_type.original_type, mult_type_obj)
-        # function pointer - need an intermediate way to represent this is a function pointer
-        elif isinstance(curr_type, mx.ast.FunctionProtoType):
-            mult_type_obj.base_type = "function_pointer" + str(curr_type.__hash__())
-            mult_type_obj.internal_type = curr_type
-            return mult_type_obj
-        # Haven't fully fleshed out dealing with arrays of fixed length
-        elif isinstance(curr_type, mx.ast.ArrayType):
-            if isinstance(curr_type, mx.ast.ConstantArrayType):
-                mult_type_obj.const = True
-            if curr_type.size_in_bits is None:
-                mult_type_obj.pointers += 1
-                return self.init_mult_type(curr_type.element_type, mult_type_obj)
-            else:
-                mult_type_obj.base_type = "unhandled arr" + str(curr_type.__hash__())
-                mult_type_obj.internal_type = curr_type
-                return mult_type_obj
-        elif isinstance(curr_type, mx.ast.BlockPointerType):
-            mult_type_obj.base_type = "unhandled block ptr" + str(curr_type.__hash__())
-            mult_type_obj.internal_type = curr_type
-            return mult_type_obj
-        # c++ specific type, ignore
-        elif isinstance(curr_type, mx.ast.LValueReferenceType) or isinstance(
-            curr_type, mx.ast.RValueReferenceType
-        ):
-            mult_type_obj.base_type = "unhandled c++ type" + str(curr_type.__hash__())
-            mult_type_obj.internal_type = curr_type
-            return mult_type_obj
-        elif isinstance(curr_type, mx.ast.ElaboratedType):
-            return self.init_mult_type(curr_type.desugared_type, mult_type_obj)
-        # catch-all to grab any other undefined type.
-        elif isinstance(curr_type, mx.ast.Type):
-            mult_type_obj.base_type = "unhandled type" + str(curr_type.__hash__())
-            mult_type_obj.internal_type = curr_type
-            print(f"Warning: unhandled type: {curr_type}")
+
+        # Fallback for unhandled types (Function Pointers, etc.)
+        else:
+            mult_type_obj.base_type = "unhandled_" + curr_type.name
             return mult_type_obj
 
     def resolve_type(self, curr_type):
@@ -650,7 +585,7 @@ class CheckCompatibility:
                         return predefined_arg("&" * (type_pointers - 1) + "fuzzData")
                     else:
                         extras = "&" * (type_pointers - 1)
-                        if type_base == "VOID":
+                        if type_base == "void":
                             extras = "(void*)" + extras
                             return predefined_arg(extras + "fuzzData")
 
@@ -717,7 +652,7 @@ class CheckCompatibility:
                     if dest_name == source_name and len(dest_name) > 1:
                         add_void = (
                             "(void" + ("*" * dest_pointers) + ")"
-                            if dest_name == "VOID"
+                            if dest_name == "void"
                             else ""
                         )  # casting types to void * if needed
                         if dest_pointers > (source_pointers + refs):
@@ -822,6 +757,8 @@ class ConvertToC:
 
     def Convert(self):
         self.write_includes()
+        self.write_ghidra_typedefs()
+        self.write_declarations()
         self.mainFunc()
         self.buildBody()
         return self.file
@@ -834,6 +771,46 @@ class ConvertToC:
 
         for x in self.includes:
             self.file.code.append(C.line("#include " + x))
+        self.file.code.append(C.blank())
+
+    """Adds typedefs for ghidra types"""
+    def write_ghidra_typedefs(self):
+        self.file.code.append(C.line("// --- Ghidra Type Definitions ---"))
+        self.file.code.append(C.line("typedef uint8_t byte;"))
+        self.file.code.append(C.line("typedef uint8_t undefined1;"))
+        self.file.code.append(C.line("typedef uint16_t undefined2;"))
+        self.file.code.append(C.line("typedef uint32_t undefined4;"))
+        self.file.code.append(C.line("typedef uint64_t undefined8;"))
+        self.file.code.append(C.line("typedef uint64_t undefined;"))
+        self.file.code.append(C.line("typedef uint32_t dword;"))
+        self.file.code.append(C.line("typedef uint64_t qword;"))
+        self.file.code.append(C.line("typedef unsigned int uint;"))
+        self.file.code.append(C.line("typedef unsigned long ulong;"))
+        self.file.code.append(C.blank())
+
+    """Adds the forward declarations for Ghidra extracted artifacts"""
+    def write_declarations(self):
+        self.file.code.append(C.line("// --- Forward Declaratinos from Ghidra"))
+
+        for func in self.functions.getAllFunctions():
+
+            # 1. return
+            ret_type = self.compatibility.resolve_type(func.mult_ret)
+            if func.mult_ret.internal_type.base_type == connector.BaseType.STRUCT:
+                ret_type = "struct " + ret_type
+
+            2. # arguments
+            args = []
+            for arg in func.mult_args:
+                arg_type = self.compatibility.resolve_type(arg)
+                if arg.internal_type.base_type == connector.BaseType.STRUCT:
+                    arg_type = "struct " + arg_type
+                args.append(arg_type)
+            
+            arg_str = ", ".join(args) if args else "void"
+
+            # 3. Write declaration to C file
+            self.file.code.append(C.line(f"extern {ret_type} {func.name}({arg_str});"))
         self.file.code.append(C.blank())
 
     """adds the main function declaration to the file"""
@@ -881,7 +858,7 @@ class ConvertToC:
                 name = func.name + "val" + str(funcDict[func.name])
                 funcDict[func.name] += 1
                 type = self.compatibility.resolve_type(function.mult_ret)
-                if isinstance(function.mult_ret.internal_type, mx.ast.RecordType):
+                if function.mult_ret.internal_type.base_type == connector.BaseType.STRUCT:
                     type = "struct " + type
                 varname = C.variable(name, type)
                 func2statement = varname.__str__() + " = " + func2statement
