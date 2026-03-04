@@ -13,6 +13,7 @@ DEPS_DYN = -lcjson
 DEPS_LDD = $(PWD)/$(LIB_NAME)/
 
 DEPS_STC = -l:libcjson.a
+TARGET_SO = $(LIB_NAME)/libcjson.so.1.7.18
 
 #------------------------------------------------------------------------
 lib: # build for harness generation. Dynamic linking, asan, and afl instrumentation
@@ -44,9 +45,10 @@ all: lib lib_fuzz run_mx
 
 harness: # make command used to make the harness during generation
 	$(CC_FUZZ) -o $(OUT)/harness.out $(OUT)/harness.c $(DEPS) $(DEPS_DYN) $(CFLAGS_ASAN)
+	gcc -o $(OUT)/harness.out $(OUT)/harness.c $(TARGET_SO) -Wl,-rpath,$(dir $(TARGET_SO)) -I.
 
 showmap: # command used to get coverage information about library under test
-	LD_LIBRARY_PATH=$(DEPS_LDD) afl-showmap -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
+	afl-showmap -Q -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED) > /dev/null
 
 harness_fuzz: # compile a harness specifically for fuzzing. Pass the harness number using make harness_fuzz HARNESS_NUMBER=x
 	@ls bin || mkdir bin 
