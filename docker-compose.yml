@@ -17,3 +17,6 @@ services:
     # If you change main.py in VS Code, it changes inside Docker INSTANTLY.
     volumes:
       - .:/OGHarn # Sync everything
+
+    extra_hosts:
+      - "host.orbstack:host-gateway"
