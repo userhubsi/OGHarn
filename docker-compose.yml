@@ -6,6 +6,7 @@ services:
     container_name: ogharn-dev             # Name the running container
     user: ${UID:-1000}:${GID:-1000}
     environment:
+      - PYTHONDONTWRITEBYTECODE=1
       # --- Fixes inverted rendering on Mac ---
       - _JAVA_OPTIONS=-Dsun.java2d.xrender=false
       # --- Fixes huge mouse on Mac ---
