@@ -11,7 +11,7 @@ from engine import (
     fuzz_buffer_arg,
     multiplier_type,
 )
-import connector
+from binary_bridge.definitions import BaseType
 
 
 """Builds the arguments for a function call in a sequence. This only initialized once at the beginning of the driver of the process."""
@@ -990,7 +990,7 @@ class Harness_Builder:
             decl = f"{self.compatibility.resolve_type(arg_type)[:-1]} {name};\n"
         mem = f"\t{name}{op}{buf_field[0]} = malloc(size);\n"
         var_init = decl + mem
-        if arg_type.internal_type.base_type == connector.BaseType.STRUCT:
+        if arg_type.internal_type.base_type == BaseType.STRUCT:
             var_init = "struct " + var_init
         setup = f"memcpy({name}{op}{buf_field[0]}, fuzzData, size);\n"
         if size_field:
@@ -1058,7 +1058,7 @@ class Harness_Builder:
             elif isinstance(args, define_new_val_arg):
                 curr_arg = currFunction.mult_args[argIndex]
                 resolved_type = self.compatibility.resolve_type(curr_arg)
-                if curr_arg.internal_type.base_type == connector.BaseType.STRUCT:
+                if curr_arg.internal_type.base_type == BaseType.STRUCT:
                     resolved_type = "struct " + resolved_type
                 if curr_arg.pointers and curr_arg.base_type not in self.buffer_types:
                     currSequence.variablesToInitialize[currFunction.name].append(

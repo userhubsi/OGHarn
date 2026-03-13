@@ -1,5 +1,5 @@
-import connector
-from definitions import Function
+import binary_bridge.connector as connector
+from binary_bridge.definitions import Function
 import cfile as C
 import shutil
 from copy import deepcopy
@@ -338,23 +338,33 @@ class CheckCompatibility:
             return f"{func.name}, {func.mult_ret.base_type + ('*' * func.mult_ret.pointers)}, {check}"
 
     def classify_function(self, api_functions, func):
+        # function attributes
         native_types = True
         argindex = 0
         fuzz_args = dict()
         consumes_buf = False
         mult_args = []
         mult_ret = multiplier_type()
+
+        # create return
         mult_ret = self.init_mult_type(func.mult_ret, mult_ret)
+
+        # create params
         for param in func.mult_args:
             mult_arg_obj = multiplier_type()
             mult_arg_obj = self.init_mult_type(param, mult_arg_obj)
             mult_args.append(mult_arg_obj)
+
             if mult_arg_obj.base_type not in self.type_map:
                 native_types = False
-            consumes_input, buf_props, size_props = mult_arg_obj.consumes_fuzz
+
+            consumes_input, buf_props, size_props = mult_arg_obj.consumes_fuzz # set in init_mult_type
+
             # only care about potentially setting string fields of structs when we're targeting a specific func
             if consumes_input:
                 fuzz_arg = None
+
+                # primitive pointer 
                 if not buf_props:
                     consumes_buf = True
                     aliases = self.get_aliases(mult_arg_obj)
@@ -368,6 +378,7 @@ class CheckCompatibility:
                         argindex,
                         void_base,
                     )
+                # struct
                 else:
                     fuzz_arg = fuzz_struct_arg(
                         mult_arg_obj, buf_props, size_props, argindex
@@ -787,6 +798,17 @@ class ConvertToC:
         self.file.code.append(C.line("typedef unsigned int uint;"))
         self.file.code.append(C.line("typedef unsigned long ulong;"))
         self.file.code.append(C.blank())
+
+        # Forward declare inferred structs
+        self.file.code.append(C.line("// --- Inferred Struct Definitions ---"))
+        blacklist_structs = {"FILE", "lconv", "tm", "timeval", "DIR", "dirent", "EVP_PKEY_CTX", "Elf64_Dyn_AARCH64", "Elf64_Ehdr", "Elf64_Phdr", "Elf64_Rela", "Elf64_Shdr", "Elf64_Sym", "GnuBuildId", "eh_frame_hdr", "evp_pkey_ctx_st", "fde_table_entry"}
+        self.file.code.append(C.blank())
+
+        for type_name, generic_type in self.compatibility.connection.types.items():
+            if type_name in blacklist_structs:
+                continue
+            if generic_type.base_type == connector.BaseType.STRUCT:
+                self.file.code.append(C.line(f"typedef struct {type_name} {type_name};"))
 
     """Adds the forward declarations for Ghidra extracted artifacts"""
     def write_declarations(self):

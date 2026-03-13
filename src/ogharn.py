@@ -2,7 +2,6 @@
 
 import engine
 import harness_builder
-import connector
 import os
 import sys
 import time
@@ -16,6 +15,9 @@ import subprocess
 import random
 import logging
 from rich.logging import RichHandler
+from ghydra.client.http_client import GhidraHTTPClient
+from binary_bridge.type_orchestrator import LocalTypeOrchestrator
+from binary_bridge.connector import GhidraBridge
 
 log = logging.getLogger(__name__)
 
@@ -607,7 +609,7 @@ if __name__ == "__main__":
         "-d",
         action="store_true",
         help="Report the following information from the harnessing campaign:\n\tFailed harnesses and why they failed.\
-                        \n\tSuccessfully-generated harnesses.\n\tInferred function-to-function dependencies.\n\ghidra-found declarations, typedef aliases, function pointers, enums, and macros.\
+                        \n\tSuccessfully-generated harnesses.\n\tInferred function-to-function dependencies.\n\tghidra-found declarations, typedef aliases, function pointers, enums, and macros.\
                         \n\tFunctions that were successfully harnessed.\n\tstatistics of the harness generation campaign.",
     )
     parser.add_argument(
@@ -657,6 +659,12 @@ if __name__ == "__main__":
         "-ad",
         action="store_true",
         help="Arg resolution via deeper auxiliary sequences. Adds significant cost to harnessing.",
+    )
+    parser.add_argument(
+        "--model",
+        "-m",
+        type=str,
+        help="ollama model to use for function classification.",
     )
     parser.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
 
@@ -721,13 +729,10 @@ if __name__ == "__main__":
                 log.info("Declined to overwrite output directory, exiting.")
                 exit()
 
-    connector_kwargs = {}
-    connector_kwargs['program_path'] = args.ghidra_file
-    if args.host: connector_kwargs['host'] = args.host
-    if args.port: connector_kwargs['port'] = args.port
-    if args.timeout: connector_kwargs['timeout'] = args.timeout
-
-    connection = connector.Connector(**connector_kwargs)
+    http_client = GhidraHTTPClient(args.host, args.port, args.timeout) 
+    local_orchestrator = LocalTypeOrchestrator(model_id=args.model)
+    connection = GhidraBridge(http_client, local_orchestrator)
+    connection.load_program(args.ghidra_file)
 
     function_list, macros, enums, fps, aliases = connection.extractArtifacts()
     log.info("Extracted Artifacts")

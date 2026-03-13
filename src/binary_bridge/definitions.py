@@ -1,0 +1,63 @@
+from enum import Enum, auto
+from dataclasses import dataclass, field
+
+class BaseType(Enum):
+    PRIMITIVE = auto()
+    POINTER = auto()
+    STRUCT = auto()
+    ARRAY = auto()
+
+@dataclass
+class GenericType:
+    name: str  # Full name: "char *", "int" ...
+    base_type: BaseType
+    pointee: BaseType = None
+    
+    # Logic Flags
+    is_const: bool = False
+
+    # Struct Traversal
+    fields: list[tuple[str, 'GenericType']] = field(default_factory=list)
+
+    # Array Info
+    array_count: int = None
+
+    # Function Info
+    returnty: 'GenericType' = None
+    args: list['GenericType'] = field(default_factory=list)
+            
+
+
+class Function:
+    def Category(Enum):
+        AUXILARY = "AUXILARY"
+        SETUP = "SETUP"
+        PROCESSING = "PROCESSING"
+
+    def __init__(self, name, mult_args, mult_ret, category="processing", addr=None):
+        self.addr = None
+        self.name = name
+        self.category = category
+        self.mult_args = mult_args
+        self.mult_ret = mult_ret
+        self.dependencies = []
+        self.reverseDependencies = []
+        self.ret_status_check = "no-check", None
+        self.potential_arguments = [set() for i in range(0, len(self.mult_args))]
+        self.fuzz_args = dict()
+
+        # LLM specific
+        produces_state: bool = False
+
+
+    def addDependency(self, dependency):
+        self.dependencies.append(dependency)
+
+    def addReverseDependency(self, dependency):
+        self.reverseDependencies.append(dependency)
+
+    def __str__(self):
+        retstring = self.name + "\nDependencies:\n"
+        for dep in self.dependencies:
+            retstring += str(dep) + "\n"
+        return retstring[:-1]

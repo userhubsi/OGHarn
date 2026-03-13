@@ -1,0 +1,198 @@
+import re
+import logging
+import json
+from .definitions import Function, BaseType, GenericType
+from .type_orchestrator import LocalTypeOrchestrator
+from ghydra.client.http_client import GhidraHTTPClient
+from ghydra.client.exceptions import GhidraAPIError, GhidraConnectionError
+
+log = logging.getLogger(__name__)
+
+class GhidraBridge:
+    def __init__(self, client: GhidraHTTPClient, orchestrator: LocalTypeOrchestrator):
+        self.client = client
+        self.orchestrator = orchestrator
+
+        # State Storage
+        self.types: dict[str, GenericType] = dict()
+        self.functions: dict[str, GenericType] = dict()
+        self.macros: dict[str, int] = dict()
+        self.enums: dict[str, dict[str, int]] = dict()
+        self.fps: dict[str, GenericType] = dict()
+        self.aliases = dict()
+        self.text_bounds = (0, 0)
+
+    def _request(self, method: str, endpoint: str, **kwargs):
+        log.debug(f"{method} request to {endpoint}")
+        # Dispatch to the correct client method
+        client_func = getattr(self.client, method.lower())
+        response = client_func(endpoint=endpoint, **kwargs)
+        if not response.get("success", False):
+            raise GhidraAPIError(f"Request to '{endpoint}' reported failure.")
+        return response.get("result")
+    
+    def _set_text_segment_bounds(self) -> tuple[int, int]:
+        segments = self._request("GET", "segments") or []
+        for segment in segments:
+            if segment["name"] == ".text":
+                self.text_bounds = int(segment["start"], 16), int(segment["end"], 16)
+    
+    def _sync_struct_definitions(self):
+        response = self._request("GET", "structs") or []
+
+        # First pass to handle references
+        for struct in response:
+            self.types[struct["name"]] = GenericType(name=struct["name"], base_type=BaseType.STRUCT,)
+
+        # Second pass to resolve fields
+        for struct in response:
+            info = self._request("GET", struct["_links"]["self"]["href"])
+            for field in info.get("fields", []):
+                self.types[struct["name"]].fields.append((field["type"], self.resolve_type(field["type"])))
+
+    def load_program(self, program_path:str):
+        """Opens the binary in ghidra and collects internal state"""
+        log.info(f"Opening program: {program_path}")
+        self._request("POST", "project/open", data=json.dumps({"path": program_path}))
+        
+        # Trigger internal analysis
+        self._request("POST", "analysis/run", data=json.dumps({"background": False}))
+        
+        # Populate initial metadata
+        self._set_text_segment_bounds()
+        self._sync_struct_definitions()
+
+    def resolve_type(self, decl_str: str) -> 'GenericType':
+        if decl_str in self.types:
+            return self.types[decl_str]
+        
+        # POINTER | ARRAY
+        pointer_type_pattern = r"^\s*(?P<type>\w+)\s*(?P<suffix>(\[\d+\]|\*)+)$"
+        pointer_type_match = re.match(pointer_type_pattern, decl_str)
+        if pointer_type_match:
+            type_name: str = pointer_type_match.group("type")
+            suffix: str = pointer_type_match.group("suffix")
+
+            indirection_pattern: str = r"\s*(\*|\[[^\]]*\])\s*"
+            indirection_list = re.split(indirection_pattern, suffix)
+            # clean the list from empty strings caused by the split
+            indirection_list = [i for i in indirection_list if i]
+
+            # Extract indirection
+            indirection: str = indirection_list[-1]
+            remaining_indirection_list: list[str] = indirection_list[:-1]
+            remaining_type: str = type_name + "".join(remaining_indirection_list)
+
+            # Get indirection type
+            indirection_type_pattern: str = r"^\[u(?P<length>\d+)\]$"
+            array_match = re.match(indirection_type_pattern, indirection)
+            length = int(array_match.group("length")) if array_match else None
+
+            new_type = GenericType(
+                name = indirection,
+                base_type = BaseType.ARRAY if array_match else BaseType.POINTER,
+                pointee = self.resolve_type(remaining_type),
+                array_count= length
+            )
+        else:
+            # PRIMITIVE
+            new_type = GenericType( name=decl_str, base_type=BaseType.PRIMITIVE)
+
+        self.types[decl_str] = new_type
+        return new_type
+
+    def get_functions(self):
+        """
+        Populate the functions field with engine.functions.
+
+        Creates one function per export symbol. Only export symbols are
+        considered, since they define the public API of the library.
+        """
+        # Get export symbols
+        try:
+            response = self._request("GET", "symbols/exports")
+            exports: set[str] = {symbol["name"] for symbol in response}
+
+            # get functions
+            response = self._request("GET", "functions")
+            
+            # filter export functions and fetch more info
+            function: dict
+            for function in response:
+                if not function["name"] in exports: # internal functions
+                    continue
+                if function["name"].startswith("_"): # compiler, linker and stdlib internals
+                    continue
+                if not(self.text_bounds[0] <= int(function["address"], 16) < self.text_bounds[1]): # stubs
+                    continue
+
+                # call orchestrator for precision
+                function_addr = int(function["address"], 16)
+                log.debug(f"Querying the orchestrator for function '{function["name"]}'")
+                old_signature, old_decompile = self.get_function_context(function["address"])
+                self.orchestrator.analyze_function(function["name"], old_signature, old_decompile)
+
+                # Get function info
+                info = self._request("GET", function["_links"]["self"]["href"])
+
+                # Add to function member
+                self.functions[info["name"]] = Function(
+                        addr=info["address"],
+                        name=info["name"],
+                        mult_args=[self.resolve_type(p["dataType"]) for p in info["parameters"]],
+                        mult_ret=self.resolve_type(info["returnType"])
+                    )
+
+        except (GhidraAPIError, GhidraConnectionError) as e:
+            log.error(f"Failed to fetch functions for program. {e}")
+            return
+
+    def extractArtifacts(self):
+        self.get_functions()
+
+        function_list: list[Function] = [f for f in self.functions.values()]
+
+        return function_list, self.macros, self.enums, self.fps, self.aliases
+    
+    def get_function_context(self, address: str) -> tuple[str, str]:
+        """
+        Fetches the function signature and decompiled C code for a given function address.
+        Used to build the prompt for the local LLM.
+        """
+        try:
+            # 1. Get the function metadata to extract the signature
+            info = self._request("GET", f"functions/{address}")
+            signature = info.get("signature", "")
+
+            # 2. Get the decompiled C code
+            decomp_res = self._request("GET", f"functions/{address}/decompile")
+            ccode = decomp_res.get("decompiled", "")
+
+            return signature, ccode
+            
+        except (GhidraAPIError, GhidraConnectionError) as e:
+            log.error(f"Failed to extract context for function at {address}: {e}")
+            return "", ""
+    
+    def retype_variable(self, function_address: str, variable_name: str, new_type: str) -> bool:
+        """
+        Applies a recovered struct type (or any type) to a specific variable within a function.
+        """
+        try:
+            patch_payload = {"type": new_type}
+            endpoint = f"functions/{function_address}/variables/{variable_name}"
+            
+            self._request("PATCH", endpoint, data=json.dumps(patch_payload))
+            log.info(f"Successfully retyped '{variable_name}' to '{new_type}' at {function_address}.")
+            return True
+            
+        except (GhidraAPIError, GhidraConnectionError) as e:
+            log.error(f"Failed to retype '{variable_name}' in function {function_address}: {e}")
+            return False
+
+    def run_llm_analysis(self):
+        """Iterates through exported functions and enriches them via LLM."""
+        for function in self.functions.values():
+            # Get context and prompt LLM
+            sig, code = self.get_function_context(function.addr)
+            analysis_result = self.orchestrator.analyze_function(function.name, sig, code)
