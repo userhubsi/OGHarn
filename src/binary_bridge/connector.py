@@ -1,6 +1,8 @@
 import re
 import logging
 import json
+from collections import defaultdict
+from itertools import chain
 from .definitions import Function, BaseType, GenericType
 from .type_orchestrator import LocalTypeOrchestrator
 from ghydra.client.http_client import GhidraHTTPClient
@@ -15,12 +17,14 @@ class GhidraBridge:
 
         # State Storage
         self.types: dict[str, GenericType] = dict()
-        self.functions: dict[str, GenericType] = dict()
+        self.api_functions: dict[str, GenericType] = dict()
+        self.internal_functions: dict[str, GenericType] = dict()
         self.macros: dict[str, int] = dict()
         self.enums: dict[str, dict[str, int]] = dict()
         self.fps: dict[str, GenericType] = dict()
         self.aliases = dict()
         self.text_bounds = (0, 0)
+        self.call_graph = defaultdict(list)
 
     def _request(self, method: str, endpoint: str, **kwargs):
         log.debug(f"{method} request to {endpoint}")
@@ -49,18 +53,75 @@ class GhidraBridge:
             info = self._request("GET", struct["_links"]["self"]["href"])
             for field in info.get("fields", []):
                 self.types[struct["name"]].fields.append((field["type"], self.resolve_type(field["type"])))
+    
+    def _sync_functions(self):
+        """
+        Populate the functions field with engine.functions.
 
-    def load_program(self, program_path:str):
+        Creates one function per export symbol. Only export symbols are
+        considered, since they define the public API of the library.
+        """
+        # Get export symbols
+        try:
+            response = self._request("GET", "symbols/exports")
+            exports: set[str] = {symbol["name"] for symbol in response}
+
+            # get functions
+            response = self._request("GET", "functions")
+            
+            # filter export functions and fetch more info
+            function: dict
+            for function in response:
+                if function["name"].startswith("_"): # compiler, linker and stdlib internals
+                    continue
+                if not(self.text_bounds[0] <= int(function["address"], 16) < self.text_bounds[1]): # stubs
+                    continue
+                
+
+                # Get function info
+                info = self._request("GET", function["_links"]["self"]["href"])
+
+                # Add to function member
+                new_function = Function(
+                        addr=info["address"],
+                        name=info["name"],
+                        mult_args=[self.resolve_type(p["dataType"]) for p in info["parameters"]],
+                        mult_ret=self.resolve_type(info["returnType"])
+                    )
+                # possible allocator
+                if function["name"] in exports: # internal functions
+                    self.api_functions[info["name"]] = new_function
+                else:
+                    self.internal_functions[info["name"]] = new_function
+
+        except (GhidraAPIError, GhidraConnectionError) as e:
+            log.error(f"Failed to fetch functions for program. {e}")
+            return
+        
+    def _build_call_graph(self):
+        log.info("Building reference graph")
+        for name, function in chain(self.api_functions.items(), self.internal_functions.items()):
+            references = self._request("GET", "xrefs", params={"from_addr": function.addr, "type": "UNCONDITIONAL_CALL"}).get("references", [])
+            for ref in references:
+                ref_name = ref["to_function"]["name"]
+                if ref_name != name and (ref_name in self.api_functions.keys() or ref_name in self.internal_functions.keys()):
+                    self.call_graph[name].append(ref_name)
+
+        print(self.call_graph)
+
+    def load_program(self, program_path: str):
         """Opens the binary in ghidra and collects internal state"""
         log.info(f"Opening program: {program_path}")
         self._request("POST", "project/open", data=json.dumps({"path": program_path}))
-        
+
         # Trigger internal analysis
-        self._request("POST", "analysis/run", data=json.dumps({"background": False}))
+        #self._request("POST", "analysis/run", data=json.dumps({"background": False}))
         
         # Populate initial metadata
         self._set_text_segment_bounds()
         self._sync_struct_definitions()
+        self._sync_functions()
+        self._build_call_graph()
 
     def resolve_type(self, decl_str: str) -> 'GenericType':
         if decl_str in self.types:
@@ -101,57 +162,17 @@ class GhidraBridge:
         self.types[decl_str] = new_type
         return new_type
 
-    def get_functions(self):
-        """
-        Populate the functions field with engine.functions.
-
-        Creates one function per export symbol. Only export symbols are
-        considered, since they define the public API of the library.
-        """
-        # Get export symbols
-        try:
-            response = self._request("GET", "symbols/exports")
-            exports: set[str] = {symbol["name"] for symbol in response}
-
-            # get functions
-            response = self._request("GET", "functions")
-            
-            # filter export functions and fetch more info
-            function: dict
-            for function in response:
-                if not function["name"] in exports: # internal functions
-                    continue
-                if function["name"].startswith("_"): # compiler, linker and stdlib internals
-                    continue
-                if not(self.text_bounds[0] <= int(function["address"], 16) < self.text_bounds[1]): # stubs
-                    continue
-
-                # call orchestrator for precision
-                function_addr = int(function["address"], 16)
-                log.debug(f"Querying the orchestrator for function '{function["name"]}'")
-                old_signature, old_decompile = self.get_function_context(function["address"])
-                self.orchestrator.analyze_function(function["name"], old_signature, old_decompile)
-
-                # Get function info
-                info = self._request("GET", function["_links"]["self"]["href"])
-
-                # Add to function member
-                self.functions[info["name"]] = Function(
-                        addr=info["address"],
-                        name=info["name"],
-                        mult_args=[self.resolve_type(p["dataType"]) for p in info["parameters"]],
-                        mult_ret=self.resolve_type(info["returnType"])
-                    )
-
-        except (GhidraAPIError, GhidraConnectionError) as e:
-            log.error(f"Failed to fetch functions for program. {e}")
-            return
+    def enrich_functions(self):
+        log.info("Enriching function definitions with LLM.")
+        for name, function in self.api_functions.items():
+            log.debug(f"Querying the orchestrator for function '{name}'")
+            signature, ccode = self.get_function_context(function.addr)
+            self.orchestrator.analyze_function(name, signature, ccode)
+            # TODO: do something meaningfull with the results
 
     def extractArtifacts(self):
-        self.get_functions()
-
-        function_list: list[Function] = [f for f in self.functions.values()]
-
+        self.enrich_functions()
+        function_list: list[Function] = [f for f in self.api_functions.values()]
         return function_list, self.macros, self.enums, self.fps, self.aliases
     
     def get_function_context(self, address: str) -> tuple[str, str]:
@@ -192,7 +213,7 @@ class GhidraBridge:
 
     def run_llm_analysis(self):
         """Iterates through exported functions and enriches them via LLM."""
-        for function in self.functions.values():
+        for function in self.api_functions.values():
             # Get context and prompt LLM
             sig, code = self.get_function_context(function.addr)
             analysis_result = self.orchestrator.analyze_function(function.name, sig, code)

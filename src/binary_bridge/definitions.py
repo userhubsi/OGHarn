@@ -35,7 +35,7 @@ class Function:
         PROCESSING = "PROCESSING"
 
     def __init__(self, name, mult_args, mult_ret, category="processing", addr=None):
-        self.addr = None
+        self.addr = addr
         self.name = name
         self.category = category
         self.mult_args = mult_args
