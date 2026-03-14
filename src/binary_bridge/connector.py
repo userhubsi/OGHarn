@@ -1,7 +1,7 @@
 import re
 import logging
 import json
-from collections import defaultdict
+from collections import defaultdict, ChainMap
 from itertools import chain
 from .definitions import Function, BaseType, GenericType
 from .type_orchestrator import LocalTypeOrchestrator
@@ -107,8 +107,6 @@ class GhidraBridge:
                 if ref_name != name and (ref_name in self.api_functions.keys() or ref_name in self.internal_functions.keys()):
                     self.call_graph[name].append(ref_name)
 
-        print(self.call_graph)
-
     def load_program(self, program_path: str):
         """Opens the binary in ghidra and collects internal state"""
         log.info(f"Opening program: {program_path}")
@@ -164,7 +162,29 @@ class GhidraBridge:
 
     def enrich_functions(self):
         log.info("Enriching function definitions with LLM.")
-        for name, function in self.api_functions.items():
+        visited = set()
+        post_order_list = []
+
+        for start_name in chain(self.api_functions, self.internal_functions):
+            if start_name in visited:
+                continue
+            stack = [(start_name, False)]
+            while stack:
+                current_name, is_expanded = stack.pop()
+                if is_expanded:
+                    post_order_list.append(current_name)
+                else:
+                    if current_name in visited:
+                        continue
+                    visited.add(current_name)
+                    stack.append((current_name, True))
+                    for callee_name in self.call_graph[current_name]:
+                        if callee_name not in visited:
+                            stack.append((callee_name, False))
+
+        all_functions = ChainMap(self.api_functions, self.internal_functions)
+        for name in post_order_list:
+            function = all_functions[name]
             log.debug(f"Querying the orchestrator for function '{name}'")
             signature, ccode = self.get_function_context(function.addr)
             self.orchestrator.analyze_function(name, signature, ccode)
