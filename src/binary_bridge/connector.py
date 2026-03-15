@@ -3,10 +3,14 @@ import logging
 import json
 from collections import defaultdict, ChainMap
 from itertools import chain
+
+from engine import fuzz_buffer_arg
 from .definitions import Function, BaseType, GenericType
 from .type_orchestrator import LocalTypeOrchestrator
 from ghydra.client.http_client import GhidraHTTPClient
 from ghydra.client.exceptions import GhidraAPIError, GhidraConnectionError
+
+from binary_bridge import definitions
 
 log = logging.getLogger(__name__)
 
@@ -16,7 +20,7 @@ class GhidraBridge:
         self.orchestrator = orchestrator
 
         # State Storage
-        self.types: dict[str, GenericType] = dict()
+        self.types: dict[str, GenericType] = {definitions.opaque_struct_ctx}
         self.api_functions: dict[str, GenericType] = dict()
         self.internal_functions: dict[str, GenericType] = dict()
         self.macros: dict[str, int] = dict()
@@ -183,12 +187,82 @@ class GhidraBridge:
                             stack.append((callee_name, False))
 
         all_functions = ChainMap(self.api_functions, self.internal_functions)
+        i = 1
         for name in post_order_list:
-            function = all_functions[name]
+            print(f"{i} / {len(all_functions)}")
+            i += 1
+            function: definitions.Function = all_functions[name]
             log.debug(f"Querying the orchestrator for function '{name}'")
             signature, ccode = self.get_function_context(function.addr)
-            self.orchestrator.analyze_function(name, signature, ccode)
-            # TODO: do something meaningfull with the results
+
+            analysis_result = self.orchestrator.analyze_function(name, signature, ccode, self.call_graph[name])
+
+            # apply function category
+            match analysis_result["function_role"]:
+                case "SETUP":
+                    function.category = definitions.Function.Category.SETUP
+                case "PROCESSING":
+                    function.category = definitions.Function.Category.PROCESSING
+                case "AUXILIARY":
+                    function.category = definitions.Function.Category.AUXILIARY
+                case _:
+                    function.category = definitions.Function.Category.PROCESSING
+
+            # apply state producing result
+            if analysis_result["produces_state"]:
+                function.mult_ret = definitions.opaque_struct_ctx_ptr
+
+            # apply state args
+            for arg in analysis_result["consumes_state_args"]:
+                function.mult_args[arg - 1] = definitions.opaque_struct_ctx_ptr # TODO: maybe adjust arg - 1, LLM returns 1 for first arg instead of 0.
+
+            # apply fuzzable params
+            flags = [p for p in analysis_result["fuzzable_params"] if p["type"] == "flag"]
+            buffers = [p for p in analysis_result["fuzzable_params"] if p["type"] == "buffer"]
+            flag_counter = 0
+            buffer_counter = 0
+
+            fuzz_args: dict = {}
+            for param in analysis_result["fuzzable_params"]:
+                argindex = param["index"] - 1 # TODO: maybe adjust arg - 1, LLM returns 1 for first arg instead of 0.
+                arg_obj = function.mult_args[argindex]
+                
+                # Determine if void cast is required
+                void_cast = (arg_obj.base_type == "void")
+                match param["type"]:
+                    case "flag":
+                        value = f"(int)fuzzData[{flag_counter}]" # use one byte per flag, NOTE: this blindfolds the fuzzer, but more complex logic is left to future work.
+                        flag_counter += 1
+                    case "buffer":
+                        base_ptr = f"(fuzzData + {len(flags)})"
+                        # if multiple buffers exist, split data evenly.
+                        if len(buffers) > 1:
+                            split_size = f"((size - {len(flags)}) / {len(buffers)})"
+                            base_ptr = f"({base_ptr} + ({split_size} * {buffer_counter}))"
+                            buffer_counter += 1
+                        value = f"(void *){base_ptr}" if void_cast else base_ptr
+                    case "size":
+                        if len(buffers) > 1:
+                            value = f"((size - {len(flags)}) / {len(buffers)})"
+                        else:
+                            value = f"(size - {len(flags)})"
+                    case _:
+                        log.warning(f"Failed to apply fuzz_parameter {param} to {function.name}. Defaulting to 'fuzzData'.\nThis will likely cause errors in harnesses with this function.")
+                        value = "fuzzData"
+                fuzz_arg = fuzz_buffer_arg(
+                    type=arg_obj,
+                    value=value,
+                    argnum=argindex,
+                    void_cast=void_cast
+                )
+                fuzz_args[argindex] = fuzz_arg
+            
+            function.fuzz_args = fuzz_args
+
+        for name, f in self.orchestrator.functions.items():
+            print(name)
+            print(f)
+            print()
 
     def extractArtifacts(self):
         self.enrich_functions()

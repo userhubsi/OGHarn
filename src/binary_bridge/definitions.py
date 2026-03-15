@@ -11,7 +11,7 @@ class BaseType(Enum):
 class GenericType:
     name: str  # Full name: "char *", "int" ...
     base_type: BaseType
-    pointee: BaseType = None
+    pointee: "GenericType" = None
     
     # Logic Flags
     is_const: bool = False
@@ -61,3 +61,14 @@ class Function:
         for dep in self.dependencies:
             retstring += str(dep) + "\n"
         return retstring[:-1]
+
+opaque_struct_ctx = GenericType(
+    name="opaque_struct_ctx",
+    base_type=BaseType.STRUCT
+)
+
+opaque_struct_ctx_ptr = GenericType(
+    name="*",
+    base_type=BaseType.POINTER
+    pointee = opaque_struct_ctx
+)
