@@ -1,5 +1,6 @@
 from openai import OpenAI
 import json
+import yaml
 import logging
 
 log = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ class LocalTypeOrchestrator:
             }
         )
 
-    def analyze_function(self, function_name: str, signature: str, ccode: str) -> dict:
+    def analyze_function(self, function_name: str, signature: str, ccode: str, callees: list[str]) -> dict:
         """
         Uses local LLM to determine:
         1. function category
@@ -26,38 +27,43 @@ class LocalTypeOrchestrator:
         """
 
         prompt: str = f"""You are an expert vulnerability researcher building an automated fuzzing harness.
-        Analyze the following C function and classify its arguments, role, and data flow.
+Analyze the following C function and classify its arguments, role, and data flow.
 
-        ### TARGET FUNCTION
-        Signature: {signature}
+### TARGET FUNCTION
+Signature: {signature}
 
-        ### DECOMPILED CODE
-        {ccode}
+### DECOMPILED CODE
+{ccode}
 
-        ### INSTRUCTIONS
-        1. **FUNCTION ROLE**: 
-        - 'SETUP': Creates or initializes a state object/context (e.g., init, create, new).
-        - 'PROCESSING': Performs complex parsing, decoding, or logic on data. (This is the primary fuzzing target).
-        - 'AUXILIARY': Cleanup, freeing memory, simple getters/setters, or debug printing.
-        2. **STATE FLOW (A -> B)**:
-        - `produces_state`: True if the function returns a context pointer/handle that other functions need.
-        - `consumes_state_args`: A list of parameter indices (1-based) that represent context pointers passed *into* this function.
-        3. **FUZZABLE INPUTS**:
-        - Identify which parameters (if any) accept raw, potentially attacker-controlled data (like strings to parse or buffers to decode).
-        - **MUTUAL EXCLUSIVITY RULE:** A parameter CANNOT be both a consumed state AND a fuzzable input. If an argument is a library context/handle (listed in `consumes_state_args`), it is strictly internal and MUST NOT be listed here.
-        - Classify the fuzzable parameter as 'buffer' (e.g., char*, void*), 'size' (e.g., size_t, int length), or 'flag' (integer options).
+### CALLEE INFORMATION
+{self._format_callees(callees)}
 
-        ### EXPECTED JSON SCHEMA
-        {{
-        "function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
-        "produces_state": true | false,
-        "consumes_state_args": [1], 
-        "fuzzable_params": [
-            {{"index": 1, "type": "buffer"}},
-            {{"index": 2, "type": "size"}}
-        ]
-        }}
-        """
+### INSTRUCTIONS
+1. **FUNCTION ROLE**: 
+- 'SETUP': Creates or initializes a state object/context (e.g., init, create, new).
+- 'PROCESSING': Performs complex parsing, decoding, or logic on data. (This is the primary fuzzing target).
+- 'AUXILIARY': Cleanup, freeing memory, simple getters/setters, or debug printing.
+
+2. **STATE FLOW (A -> B)**:
+- `produces_state`: True ONLY if the function returns a complex state object, context pointer, or library handle. Returning raw data (like a string pointer or integer) is FALSE.
+- `consumes_state_args`: A list of parameter indices (1-based) representing context pointers passed *into* this function. 
+- *Hint:* If a parameter is passed to a Callee that consumes state, this function also consumes it as state. Infer pointers from Ghidra types like `long` or `undefined8` if accessed via offsets (e.g., `ptr + 0x20`).
+
+3. **FUZZABLE INPUTS**:
+- Identify which parameters (if any) accept raw, potentially attacker-controlled data (like strings to parse or buffers to decode).
+- **MUTUAL EXCLUSIVITY RULE:** A parameter CANNOT be both a consumed state AND a fuzzable input. If an argument is a library context/handle (listed in `consumes_state_args`), it is strictly internal and MUST NOT be listed here.
+- Classify the fuzzable parameter as 'buffer' (e.g., char*, void*), 'size' (e.g., size_t, int length), or 'flag' (integer options).
+
+### EXPECTED JSON SCHEMA
+{{
+"function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
+"produces_state": true | false,
+"consumes_state_args": [1], 
+"fuzzable_params": [
+    {{"index": 1, "type": "buffer"}},
+    {{"index": 2, "type": "size"}}
+]
+}}"""
 
         raw_response: str = self._query_local_llm(prompt)
         
@@ -68,8 +74,14 @@ class LocalTypeOrchestrator:
             return {}
         
         self.functions[function_name] = result
+        return result
     
     # --- Helper Methods ---
+
+    def _format_callees(self, callees: list[str]) -> str:
+        """Returns results from previous runs for a list of callees formated as yaml"""
+        callee_results = {c: self.functions[c] for c in callees if c in self.functions}
+        return yaml.dump(callee_results, sort_keys=False, default_flow_style=False)
 
     def _parse_json_safely(self, text: str) -> dict:
         """Strips markdown formatting that local models often add around JSON."""
@@ -107,10 +119,8 @@ CRITICAL DIRECTIVES:
                 ],
                 temperature=0,
             )
-            print(self.functions)
 
             return response.choices[0].message.content
         except Exception as e:
             log.error(f"LLM query failed during struct analysis: {e}")
-            print(self.functions)
             return "{}"
