@@ -312,13 +312,20 @@ class GhidraBridge:
         all_functions = ChainMap(self.api_functions, self.internal_functions)
         i = 1
         for name in post_order_list:
-            print(f"{i} / {len(all_functions)}")
-            i += 1
             function: definitions.Function = all_functions[name]
             log.debug(f"Querying the orchestrator for function '{name}'")
             signature, ccode = self.get_function_context(function.addr)
+            log.debug(f"{i} / {len(all_functions)}: {name} (decompile length: {len(ccode)})")
+            i += 1
 
-            analysis_result = self.orchestrator.analyze_function(name, signature, ccode, self.call_graph[name])
+            for attempt in range(3):
+                analysis_result = self.orchestrator.analyze_function(name, signature, ccode, self.call_graph[name])
+                if analysis_result:
+                    break
+            else:
+                log.warning(f"Skipping function '{name}' — LLM failed after 3 attempts.")
+                function.category = definitions.Function.Category.AUXILIARY
+                continue
 
             # apply function category
             match analysis_result["function_role"]:
