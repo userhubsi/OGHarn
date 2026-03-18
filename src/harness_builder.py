@@ -685,6 +685,10 @@ class Harness_Builder:
         return totalSequences
 
     def explore_auxiliary_function(self, arg_list, arg_type):
+        # Always explore auxiliary functions for opaque struct pointers,
+        # even if other candidates (like NULL) exist
+        if arg_type.base_type == "opaque_struct_ctx" and arg_type.pointers >= 1:
+            return True
         # a bunch of checks to an argument to determine if we should explore calling an auxiliary function
         empty_list = not len(arg_list)
         only_nullptr = len(arg_list) == 1 and arg_list[0].value == "NULL"
@@ -1036,6 +1040,14 @@ class Harness_Builder:
                 arg_type.base_type + "fp",
                 self.declare_fp(arg_type.base_type + "fp", arg_type.internal_type),
             )
+        
+        # If the argument is an opaque_struct_ctx*, don't try to stack-allocate.
+        # Return NULL and let explore_auxiliary_function/buildAuxiliaryVariables
+        # find a producer function via the dependency system.
+        if arg_type.base_type == "opaque_struct_ctx" and arg_type.pointers >= 1:
+            return literal_arg("NULL")
+
+
         if arg_type.pointers and arg_type.base_type not in self.buffer_types:
             return define_new_val_arg(
                 f"&{func_name}var{arg_num}", None, f"{func_name}var{arg_num}"
@@ -1060,6 +1072,14 @@ class Harness_Builder:
                 resolved_type = self.compatibility.resolve_type(curr_arg)
                 if curr_arg.internal_type.base_type == BaseType.STRUCT:
                     resolved_type = "struct " + resolved_type
+
+                # Skip stack allocation for opaque structs 
+                if getattr(curr_arg, 'is_opaque', False) and args.definitions is None:
+                    # Convert to NULL pointer - can't instantiate incomplete type
+                    arg[argIndex] = literal_arg("NULL")
+                    argIndex += 1
+                    continue
+
                 if curr_arg.pointers and curr_arg.base_type not in self.buffer_types:
                     currSequence.variablesToInitialize[currFunction.name].append(
                         (resolved_type[:-1], args.definition, args.name)

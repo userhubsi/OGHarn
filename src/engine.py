@@ -193,6 +193,7 @@ class multiplier_type:
         self.internal_type = None
         self.explore_recurse = True  # small setting for self referential data types
         self.typedef_pointers = 0  # keeps track of underlying typedef pointers. ex: typedef obj* objp -- objp would have 1 underlying typedef pointer. This helps when setting struct properties
+        self.is_opaque: bool = False 
 
     def __str__(self):
         return f"base type: {self.base_type} pointers: {self.pointers} const: {self.const} consumes_fuzz: {self.consumes_fuzz} underlying pointers: {self.typedef_pointers}"
@@ -508,6 +509,10 @@ class CheckCompatibility:
         # CASE 4: Struct (Record)
         elif curr_type.base_type == connector.BaseType.STRUCT:
             mult_type_obj.base_type = curr_type.name
+
+            # Mark structs with no fields as opaque (incomplete types)
+            if not curr_type.fields:
+                mult_type_obj.is_opaque = True
             
             # Logic to scan struct fields for potential fuzzing targets (buffers/sizes)
             if mult_type_obj.explore_recurse:
