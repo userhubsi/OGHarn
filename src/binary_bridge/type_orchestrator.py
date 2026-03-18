@@ -48,6 +48,7 @@ Signature: {signature}
 - `produces_state`: True ONLY if the function returns a complex state object, context pointer, or library handle. Returning raw data (like a string pointer or integer) is FALSE.
 - `consumes_state_args`: A list of parameter indices (1-based) representing context pointers passed *into* this function. 
 - *Hint:* If a parameter is passed to a Callee that consumes state, this function also consumes it as state. Infer pointers from Ghidra types like `long` or `undefined8` if accessed via offsets (e.g., `ptr + 0x20`).
+- if a function returns a pointer (or a Ghidra long/undefined8 that behaves like a pointer) and that returned value is subsequently passed as a 'consumes_state_arg' to 'PROCESSOR' functions, then produces_state MUST be True.
 
 3. **FUZZABLE INPUTS**:
 - Identify which parameters (if any) accept raw, potentially attacker-controlled data (like strings to parse or buffers to decode).
