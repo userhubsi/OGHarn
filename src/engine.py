@@ -1,5 +1,6 @@
+from multiprocessing import Value
 import binary_bridge.connector as connector
-from binary_bridge.definitions import Function
+from binary_bridge.definitions import Function, fuzz_buffer_arg, opaque_struct_ctx
 import cfile as C
 import shutil
 from copy import deepcopy
@@ -203,17 +204,6 @@ class function_pointer_arg:
         self.definition = definition
 
 
-class fuzz_buffer_arg:
-    def __init__(self, type, value, argnum, void_cast):
-        self.type = type
-        self.value = value
-        self.argnum = argnum
-        self.void_cast = void_cast
-
-    def __str__(self):
-        return f"buf arg: {self.value} arg num: {self.argnum}"
-
-
 class fuzz_struct_arg:
     def __init__(self, type, buf_props, size_props, argnum):
         self.type = type
@@ -337,6 +327,17 @@ class CheckCompatibility:
 
             return f"{func.name}, {func.mult_ret.base_type + ('*' * func.mult_ret.pointers)}, {check}"
 
+    def convert_function_types(self, func: Function):
+        mult_ret = multiplier_type()
+        func.mult_ret = self.init_mult_type(func.mult_ret, mult_ret)
+        
+        mult_args = []
+        for arg in func.mult_args:
+            mult_arg_obj = multiplier_type()
+            mult_arg_obj = self.init_mult_type(arg, mult_arg_obj)
+            mult_args.append(mult_arg_obj)
+        func.mult_args = mult_args
+
     def classify_function(self, api_functions, func):
         # function attributes
         native_types = True
@@ -445,12 +446,23 @@ class CheckCompatibility:
                 function.ret_status_check = status
 
     # Categorize and set status checks for each function
-    def process_functions(self, api_functions, function_list, blacklist):
+    def process_functions(self, api_functions: APIfunctions, function_list: list[Function], blacklist):
         for func in function_list:
             if func.name in blacklist:
                 continue
             log.debug(f"Processing func {func.name}")
-            self.classify_function(api_functions, func)
+            # self.classify_function(api_functions, func)
+            self.convert_function_types(func)
+            match func.category:
+                case Function.Category.AUXILIARY:
+                    api_functions.auxiliaryFunctions[func.name] = func
+                case Function.Category.SETUP:
+                    api_functions.setupFunctions[func.name] = func
+                case Function.Category.PROCESSING:
+                    api_functions.processingFunctions[func.name] = func
+                case _:
+                    raise ValueError(f"Function {func.name} has no category set")
+
         for function in api_functions.getAllFunctions():
             self.determine_status_check(function)
             if self.track_params:
@@ -821,7 +833,7 @@ class ConvertToC:
             if func.mult_ret.internal_type.base_type == connector.BaseType.STRUCT:
                 ret_type = "struct " + ret_type
 
-            2. # arguments
+            # 2. arguments
             args = []
             for arg in func.mult_args:
                 arg_type = self.compatibility.resolve_type(arg)

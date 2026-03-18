@@ -29,8 +29,8 @@ class GenericType:
 
 
 class Function:
-    def Category(Enum):
-        AUXILARY = "AUXILARY"
+    class Category(Enum):
+        AUXILIARY = "AUXILIARY"
         SETUP = "SETUP"
         PROCESSING = "PROCESSING"
 
@@ -62,6 +62,18 @@ class Function:
             retstring += str(dep) + "\n"
         return retstring[:-1]
 
+
+class fuzz_buffer_arg:
+    def __init__(self, type, value, argnum, void_cast):
+        self.type = type
+        self.value = value
+        self.argnum = argnum
+        self.void_cast = void_cast
+
+    def __str__(self):
+        return f"buf arg: {self.value} arg num: {self.argnum}"
+
+
 opaque_struct_ctx = GenericType(
     name="opaque_struct_ctx",
     base_type=BaseType.STRUCT
@@ -69,6 +81,6 @@ opaque_struct_ctx = GenericType(
 
 opaque_struct_ctx_ptr = GenericType(
     name="*",
-    base_type=BaseType.POINTER
+    base_type=BaseType.POINTER,
     pointee = opaque_struct_ctx
 )
