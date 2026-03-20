@@ -51,7 +51,7 @@ harness: # make command used to make the harness during generation
 		-Wl,-rpath,$(OUT) -I. \
 
 showmap: # command used to get coverage information about library under test
-	LD_LIBRARY_PATH=$(OUT) afl-showmap -Q -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
+	LD_LIBRARY_PATH=$(OUT) afl-showmap -q -O -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
 
 harness_fuzz: # compile a harness specifically for fuzzing. Pass the harness number using make harness_fuzz HARNESS_NUMBER=x
 	@ls bin || mkdir bin 
