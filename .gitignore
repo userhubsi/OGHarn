@@ -12,3 +12,4 @@ ghidra_projects
 demos/*/seeds_invalidcp
 demos/*/seeds_validcp
 **/n_*
+out*
