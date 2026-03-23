@@ -7,7 +7,11 @@
   "customizations": {
     "vscode": {
       "settings": {
-        "python.terminal.activateEnvironment": true
+        "git.ignoreSubmodules": "all",
+        "python.terminal.activateEnvironment": true,
+        "[python]": {
+          "editor.defaultFormatter": "charliermarsh.ruff",
+        }
       },
       "extensions": [
         "ms-python.python",
@@ -15,9 +19,11 @@
         "eamodio.gitlens",
         "DavidAnson.vscode-markdownlint",
         "ms-python.debugpy",
+        "charliermarsh.ruff"
       ]
     }
   },
   "overrideCommand": true,
-  "postAttachCommand": "/entrypoint.sh client"
+  "postAttachCommand": "/entrypoint.sh client",
+  "postCreateCommand": "pip install ruff"
 }
