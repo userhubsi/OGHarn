@@ -21,24 +21,6 @@ from binary_bridge.connector import GhidraBridge
 
 log = logging.getLogger(__name__)
 
-def dump_potential_args(functions):
-    arg_dump = open(f"{output_dir}/debug-info/log_call_site_params.txt", "w")
-    for func in functions.getAllFunctions():
-        strbuild = f"{func.name} Potential Arguments: ["
-        for arg_set in func.potential_arguments:
-            strbuild += "["
-            for arg in arg_set:
-                if isinstance(arg, engine.literal_arg):
-                    strbuild += arg.value + ", "
-                elif isinstance(arg, engine.define_new_val_arg):
-                    strbuild += arg.value + " VAR DECL(" + arg.definition + "), "
-                elif isinstance(arg, engine.function_pointer_arg):
-                    strbuild += arg.value + " FUNC PTR(" + arg.definition + "), "
-            strbuild += "], "
-        arg_dump.write(strbuild[:-2] + "]\n")
-    arg_dump.close()
-
-
 # Dumps all dependencies between functions for debugging purposes
 def dump_dependencies(api_funcs):
     dependency_dump = open(
@@ -631,12 +613,6 @@ if __name__ == "__main__":
         help="Attempt harnessing to reach only the specified function. Useful for targeted fuzzing.",
     )
     parser.add_argument(
-        "--allow_pvalret",
-        "-ap",
-        action="store_true",
-        help="Store function call site arguments as potential arguments during harnessing.",
-    )
-    parser.add_argument(
         "--allow_stderr",
         "-as",
         action="store_true",
@@ -697,7 +673,6 @@ if __name__ == "__main__":
 
     read_from_buffer = True if args.readhow in ["b", "buf"] else False
     debug = args.debug
-    track_params = args.allow_pvalret
     allow_stderr = args.allow_stderr
     allow_consts = args.allow_consts
     allow_lincov = args.allow_lincov
@@ -747,7 +722,7 @@ if __name__ == "__main__":
     # This is now replaced by the connector itself.
     # TODO: CheckCompatibility must correctly use connectro instead of index.index.
     compatibility = engine.CheckCompatibility(
-        connection, aliases, enums, args.target_func, track_params, allow_consts
+        connection, aliases, enums, args.target_func, allow_consts
     )
 
     functions = engine.APIfunctions()
@@ -767,8 +742,6 @@ if __name__ == "__main__":
         statFile.close()
         dump_definitions(functions, macros, enums, fps, aliases, compatibility)
         dump_dependencies(functions)
-        if track_params:
-            dump_potential_args(functions)
     log.info("Built dependencies")
 
     shutil.copytree(

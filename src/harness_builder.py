@@ -937,7 +937,6 @@ class Harness_Builder:
             for seq in sequences:
                 #
                 latestMem = seq.sequenceMembers[-1]
-                fuzzCount = 0
                 for arg in latestMem.args:
                     if arg.value == "size":
                         seq.uses_size_arg = (
