@@ -96,11 +96,11 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
     function_dump.write("\nFunction Pointers:\n")
     for fp in function_pointers:
         func_def = function_pointers[fp]
-        func_res = engine.multiplier_type()
+        func_res = engine.ResolvedType()
         func_res = compatible.init_mult_type(func_def.call_result_type, func_res)
         func_params = []
         for param in func_def.parameter_types:
-            mult_type = engine.multiplier_type()
+            mult_type = engine.ResolvedType()
             mult_type = compatible.init_mult_type(param, mult_type)
             func_params.append(mult_type)
 
@@ -115,7 +115,7 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
             if isinstance(alias, str):
                 function_dump.write(f"\t{alias}\n")
             else:
-                arg = engine.multiplier_type()
+                arg = engine.ResolvedType()
                 arg = compatible.init_mult_type(alias, arg)
                 function_dump.write(f"\t{arg.base_type + ('*' * arg.pointers)}\n")
 

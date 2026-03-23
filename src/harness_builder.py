@@ -9,7 +9,7 @@ from engine import (
     predefined_arg,
     define_new_val_arg,
     fuzz_buffer_arg,
-    multiplier_type,
+    ResolvedType,
 )
 from binary_bridge.definitions import BaseType
 
@@ -971,11 +971,11 @@ class Harness_Builder:
         return tuple(args)
 
     def declare_fp(self, name, fp):
-        call_res = multiplier_type()
+        call_res = ResolvedType()
         call_res = self.compatibility.init_mult_type(fp.call_result_type, call_res)
         declaration = f"static {self.compatibility.resolve_type(call_res)} {name}("
         for param in fp.parameter_types:
-            mult_param = multiplier_type()
+            mult_param = ResolvedType()
             mult_param = self.compatibility.init_mult_type(param, mult_param)
             declaration += self.compatibility.resolve_type(mult_param) + ", "
         declaration = declaration[:-2] + "){\n\texit(0);\n}"

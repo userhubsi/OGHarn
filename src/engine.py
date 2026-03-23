@@ -184,7 +184,7 @@ class define_new_val_arg:
         return hash(self.definition)
 
 
-class multiplier_type:
+class ResolvedType:
     def __init__(self):
         self.base_type = None
         self.pointers = 0
@@ -254,7 +254,7 @@ class CheckCompatibility:
             name_mapping = set()
             for types in new_aliases[alias]:
                 if not isinstance(types, str):
-                    new_arg = multiplier_type()
+                    new_arg = ResolvedType()
                     self.init_mult_type(types, new_arg)
                     if (
                         new_arg.base_type != alias
@@ -329,12 +329,12 @@ class CheckCompatibility:
             return f"{func.name}, {func.mult_ret.base_type + ('*' * func.mult_ret.pointers)}, {check}"
 
     def convert_function_types(self, func: Function):
-        mult_ret = multiplier_type()
+        mult_ret = ResolvedType()
         func.mult_ret = self.init_mult_type(func.mult_ret, mult_ret)
         
         mult_args = []
         for arg in func.mult_args:
-            mult_arg_obj = multiplier_type()
+            mult_arg_obj = ResolvedType()
             mult_arg_obj = self.init_mult_type(arg, mult_arg_obj)
             mult_args.append(mult_arg_obj)
         func.mult_args = mult_args
@@ -346,14 +346,14 @@ class CheckCompatibility:
         fuzz_args = dict()
         consumes_buf = False
         mult_args = []
-        mult_ret = multiplier_type()
+        mult_ret = ResolvedType()
 
         # create return
         mult_ret = self.init_mult_type(func.mult_ret, mult_ret)
 
         # create params
         for param in func.mult_args:
-            mult_arg_obj = multiplier_type()
+            mult_arg_obj = ResolvedType()
             mult_arg_obj = self.init_mult_type(param, mult_arg_obj)
             mult_args.append(mult_arg_obj)
 
@@ -521,7 +521,7 @@ class CheckCompatibility:
 
                 for field_name, field_type in curr_type.fields:
                     # Create a temporary multiplier object for the field
-                    new_mult_arg = multiplier_type()
+                    new_mult_arg = ResolvedType()
                     new_mult_arg.explore_recurse = False # Usually don't recurse deeply into nested structs
                     
                     # Recurse to analyze the field type
@@ -587,7 +587,7 @@ class CheckCompatibility:
                             final_aliases.append(alias)
                             alias_queue.append(alias)
                         else:
-                            mult_arg_obj = multiplier_type()
+                            mult_arg_obj = ResolvedType()
                             mult_arg_obj.explore_recurse = False
                             mult_arg_obj = self.init_mult_type(alias, mult_arg_obj)
                             alias_queue.append(mult_arg_obj.base_type)
