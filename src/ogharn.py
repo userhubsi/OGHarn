@@ -579,9 +579,9 @@ if __name__ == "__main__":
         required=True,
         help="Path to file inside open ghidra project."
     )
-    parser.add_argument("--host", type=str, help="Host address for Ghidra connector")
-    parser.add_argument("--port", type=int, help="Port for Ghidra connector")
-    parser.add_argument("--timeout", type=int, help="Timeout for Ghidra connector")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address for Ghidra connector")
+    parser.add_argument("--port", type=int, default=8192, help="Port for Ghidra connector")
+    parser.add_argument("--timeout", type=int, default=30, help="Timeout for Ghidra connector")
     parser.add_argument(
         "--output",
         "-o",
@@ -664,6 +664,7 @@ if __name__ == "__main__":
         "--model",
         "-m",
         type=str,
+        required=True,
         help="ollama model to use for function classification.",
     )
     parser.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
