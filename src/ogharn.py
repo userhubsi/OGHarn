@@ -16,7 +16,7 @@ import random
 import logging
 from rich.logging import RichHandler
 from ghydra.client.http_client import GhidraHTTPClient
-from binary_bridge import GhidraBridge, LocalTypeOrchestrator
+from binary_bridge import GhidraBridge, TypeOrchestrator
 
 log = logging.getLogger(__name__)
 
@@ -642,6 +642,16 @@ if __name__ == "__main__":
         required=True,
         help="ollama model to use for function classification.",
     )
+    parser.add_argument("--base_url",
+                        type=str,
+                        default="http://host.orbstack:11434/v1",
+                        help="Base URL for the LLM API (Ollama or OpenAI-compatible)."
+    )
+    parser.add_argument("--max_tokens",
+                        type=int,
+                        default=512,
+                        help="Max amount of API tokens used per function."
+    )
     parser.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
 
     # setting default vals
@@ -705,8 +715,8 @@ if __name__ == "__main__":
                 exit()
 
     http_client = GhidraHTTPClient(args.host, args.port, args.timeout) 
-    local_orchestrator = LocalTypeOrchestrator(model_id=args.model)
-    connection = GhidraBridge(http_client, local_orchestrator)
+    orchestrator = TypeOrchestrator(base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens)
+    connection = GhidraBridge(http_client, orchestrator)
     connection.load_program(args.ghidra_file)
 
     function_list, macros, enums, fps, aliases = connection.extractArtifacts()
