@@ -16,8 +16,7 @@ import random
 import logging
 from rich.logging import RichHandler
 from ghydra.client.http_client import GhidraHTTPClient
-from binary_bridge.type_orchestrator import LocalTypeOrchestrator
-from binary_bridge.connector import GhidraBridge
+from binary_bridge import GhidraBridge, LocalTypeOrchestrator
 
 log = logging.getLogger(__name__)
 

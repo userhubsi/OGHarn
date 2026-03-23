@@ -5,7 +5,7 @@ from collections import defaultdict, ChainMap
 from itertools import chain
 
 from .definitions import Function, BaseType, GenericType, fuzz_buffer_arg
-from .type_orchestrator import LocalTypeOrchestrator
+from .type_orchestrator import TypeOrchestrator
 from ghydra.client.http_client import GhidraHTTPClient
 from ghydra.client.exceptions import GhidraAPIError, GhidraConnectionError
 
@@ -14,7 +14,7 @@ from binary_bridge import definitions
 log = logging.getLogger(__name__)
 
 class GhidraBridge:
-    def __init__(self, client: GhidraHTTPClient, orchestrator: LocalTypeOrchestrator):
+    def __init__(self, client: GhidraHTTPClient, orchestrator: TypeOrchestrator):
         self.client = client
         self.orchestrator = orchestrator
 
@@ -395,7 +395,7 @@ class GhidraBridge:
             print()
 
     def extractArtifacts(self):
-        self.enrich_functions_with_results()
+        self.enrich_functions()
         function_list: list[Function] = [f for f in self.api_functions.values()]
         return function_list, self.macros, self.enums, self.fps, self.aliases
     

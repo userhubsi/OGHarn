@@ -1,6 +1,9 @@
-from multiprocessing import Value
-import binary_bridge.connector as connector
-from binary_bridge.definitions import Function, fuzz_buffer_arg, opaque_struct_ctx
+from binary_bridge.definitions import (
+    BaseType,
+    GenericType,
+    Function,
+    fuzz_buffer_arg
+)
 import cfile as C
 import shutil
 from copy import deepcopy
@@ -467,7 +470,7 @@ class CheckCompatibility:
             self.determine_status_check(function)
 
     #  base_type, pointers, const, consumes_fuzz, internal_type
-    def init_mult_type(self, curr_type: connector.GenericType, mult_type_obj):
+    def init_mult_type(self, curr_type: GenericType, mult_type_obj):
         # Save a reference to the generic type wrapper instead of the raw AST
         mult_type_obj.internal_type = curr_type
         
@@ -476,19 +479,19 @@ class CheckCompatibility:
             mult_type_obj.const = True
 
         # CASE 1: Pointer
-        if curr_type.base_type == connector.BaseType.POINTER:
+        if curr_type.base_type == BaseType.POINTER:
             mult_type_obj.pointers += 1
             # Recurse down to the pointee
             return self.init_mult_type(curr_type.pointee, mult_type_obj)
 
         # CASE 2: Array
         # Arrays decay to pointers in most fuzzing contexts, logic similar to original ArrayType
-        elif curr_type.base_type == connector.BaseType.ARRAY:
+        elif curr_type.base_type == BaseType.ARRAY:
             mult_type_obj.pointers += 1
             return self.init_mult_type(curr_type.pointee, mult_type_obj)
 
         # CASE 3: Primitive (int, char, void, etc.)
-        elif curr_type.base_type == connector.BaseType.PRIMITIVE:
+        elif curr_type.base_type == BaseType.PRIMITIVE:
             mult_type_obj.base_type = curr_type.name
             
             # Check if this is a buffer (e.g., char* or void*)
@@ -504,7 +507,7 @@ class CheckCompatibility:
             return mult_type_obj
 
         # CASE 4: Struct (Record)
-        elif curr_type.base_type == connector.BaseType.STRUCT:
+        elif curr_type.base_type == BaseType.STRUCT:
             mult_type_obj.base_type = curr_type.name
 
             # Mark structs with no fields as opaque (incomplete types)
@@ -821,7 +824,7 @@ class ConvertToC:
         for type_name, generic_type in self.compatibility.connection.types.items():
             if type_name in blacklist_structs:
                 continue
-            if generic_type.base_type == connector.BaseType.STRUCT:
+            if generic_type.base_type == BaseType.STRUCT:
                 self.file.code.append(C.line(f"typedef struct {type_name} {type_name};"))
 
     """Adds the forward declarations for Ghidra extracted artifacts"""
@@ -832,14 +835,14 @@ class ConvertToC:
 
             # 1. return
             ret_type = self.compatibility.resolve_type(func.mult_ret)
-            if func.mult_ret.internal_type.base_type == connector.BaseType.STRUCT:
+            if func.mult_ret.internal_type.base_type == BaseType.STRUCT:
                 ret_type = "struct " + ret_type
 
             # 2. arguments
             args = []
             for arg in func.mult_args:
                 arg_type = self.compatibility.resolve_type(arg)
-                if arg.internal_type.base_type == connector.BaseType.STRUCT:
+                if arg.internal_type.base_type == BaseType.STRUCT:
                     arg_type = "struct " + arg_type
                 args.append(arg_type)
             
@@ -894,7 +897,7 @@ class ConvertToC:
                 name = func.name + "val" + str(funcDict[func.name])
                 funcDict[func.name] += 1
                 type = self.compatibility.resolve_type(function.mult_ret)
-                if function.mult_ret.internal_type.base_type == connector.BaseType.STRUCT:
+                if function.mult_ret.internal_type.base_type == BaseType.STRUCT:
                     type = "struct " + type
                 varname = C.variable(name, type)
                 func2statement = varname.__str__() + " = " + func2statement
