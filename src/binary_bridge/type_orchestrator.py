@@ -6,6 +6,7 @@ import yaml
 import logging
 import os
 import re
+from .definitions import Function, fuzz_buffer_arg, opaque_struct_ctx_ptr, FunctionContext
 
 log = logging.getLogger(__name__)
 
@@ -118,19 +119,17 @@ class TypeOrchestrator:
  
         self.client = _build_client(base_url, api_key)
  
-    def analyze_function(
-        self, function_name: str, signature: str, ccode: str, callees: list[str]
-    ) -> dict:
+    def analyze_function(self, context: FunctionContext) -> dict:
         """Classify a C function for fuzzing harness generation."""
-        prompt = _build_analysis_prompt(signature, ccode, self._format_callees(callees))
+        prompt = _build_analysis_prompt(context.signature, context.decompiled, self._format_callees(context.callees))
         raw_response = self._query_llm(prompt)
         result = self._parse_json_safely(raw_response)
  
         if not result:
-            log.error(f"Failed to extract valid JSON for {function_name}")
+            log.error(f"Failed to extract valid JSON for {context.name}")
             return {}
  
-        self.functions[function_name] = result
+        self.functions[context.name] = result
         return result
  
     def _format_callees(self, callees: list[str]) -> str:
@@ -201,3 +200,118 @@ class TypeOrchestrator:
  
         log.error(f"No valid JSON object found in LLM response ({len(text)} chars)")
         return {}
+    
+
+def get_analysis_order(functions: dict[str, Function], call_graph: dict[list]) -> list[str]:
+    visited = set()
+    post_order_list = []
+
+    for start_name in functions:
+        if start_name in visited:
+            continue
+        stack = [(start_name, False)]
+        while stack:
+            current_name, is_expanded = stack.pop()
+            if is_expanded:
+                post_order_list.append(current_name)
+            else:
+                if current_name in visited:
+                    continue
+                visited.add(current_name)
+                stack.append((current_name, True))
+                for callee_name in call_graph[current_name]:
+                    if callee_name not in visited:
+                        stack.append((callee_name, False))
+
+    return post_order_list
+
+def apply_analysis_result(function: Function, analysis_result: dict) -> None:
+    """Apply LLM classification results to a Function, with bounds validation.
+ 
+    This is a standalone function so that neither the GhidraBridge nor the
+    TypeOrchestrator need to know about each other.
+    """
+ 
+    num_args = len(function.mult_args)
+ 
+    # apply function category
+    match analysis_result["function_role"]:
+        case "SETUP":
+            function.category = Function.Category.SETUP
+        case "PROCESSING":
+            function.category = Function.Category.PROCESSING
+        case "AUXILIARY":
+            function.category = Function.Category.AUXILIARY
+        case _:
+            function.category = Function.Category.PROCESSING
+ 
+    # apply state producing result
+    if analysis_result["produces_state"]:
+        function.mult_ret = opaque_struct_ctx_ptr
+ 
+    # apply state args (with bounds check — LLM may hallucinate indices)
+    for arg in analysis_result["consumes_state_args"]:
+        idx = arg - 1  # LLM returns 1-based indices
+        if 0 <= idx < num_args:
+            function.mult_args[idx] = opaque_struct_ctx_ptr
+        else:
+            log.warning(
+                f"LLM returned out-of-bounds consumes_state_arg {arg} for "
+                f"{function.name} (has {num_args} args), skipping."
+            )
+ 
+    # apply fuzzable params (filter out-of-bounds before processing)
+    valid_fuzz_params = []
+    for param in analysis_result["fuzzable_params"]:
+        idx = param["index"] - 1
+        if 0 <= idx < num_args:
+            valid_fuzz_params.append(param)
+        else:
+            log.warning(
+                f"LLM returned out-of-bounds fuzzable_param index {param['index']} for "
+                f"{function.name} (has {num_args} args), skipping."
+            )
+ 
+    flags = [p for p in valid_fuzz_params if p["type"] == "flag"]
+    buffers = [p for p in valid_fuzz_params if p["type"] == "buffer"]
+    flag_counter = 0
+    buffer_counter = 0
+ 
+    fuzz_args: dict = {}
+    for param in valid_fuzz_params:
+        argindex = param["index"] - 1
+        arg_obj = function.mult_args[argindex]
+ 
+        void_cast = (arg_obj.base_type == "void")
+        match param["type"]:
+            case "flag":
+                value = f"(int)fuzzData[{flag_counter}]"
+                flag_counter += 1
+            case "buffer":
+                base_ptr = f"(fuzzData + {len(flags)})"
+                if len(buffers) > 1:
+                    split_size = f"((size - {len(flags)}) / {len(buffers)})"
+                    base_ptr = f"({base_ptr} + ({split_size} * {buffer_counter}))"
+                    buffer_counter += 1
+                value = f"(void *){base_ptr}" if void_cast else base_ptr
+            case "size":
+                if len(buffers) > 1:
+                    value = f"((size - {len(flags)}) / {len(buffers)})"
+                else:
+                    value = f"(size - {len(flags)})"
+            case _:
+                log.warning(
+                    f"Failed to apply fuzz_parameter {param} to {function.name}. "
+                    f"Defaulting to 'fuzzData'.\n"
+                    f"This will likely cause errors in harnesses with this function."
+                )
+                value = "fuzzData"
+        fuzz_arg = fuzz_buffer_arg(
+            type=arg_obj,
+            value=value,
+            argnum=argindex,
+            void_cast=void_cast,
+        )
+        fuzz_args[argindex] = fuzz_arg
+ 
+    function.fuzz_args = fuzz_args

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+from unittest import removeHandler
+
+import binary_bridge
 import engine
 import harness_builder
 import os
@@ -16,7 +19,7 @@ import random
 import logging
 from rich.logging import RichHandler
 from ghydra.client.http_client import GhidraHTTPClient
-from binary_bridge import GhidraBridge, TypeOrchestrator
+import binary_bridge
 
 log = logging.getLogger(__name__)
 
@@ -714,13 +717,37 @@ if __name__ == "__main__":
                 log.info("Declined to overwrite output directory, exiting.")
                 exit()
 
+    # Extract Artifacts from Ghidra
     http_client = GhidraHTTPClient(args.host, args.port, args.timeout) 
-    orchestrator = TypeOrchestrator(base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens)
-    connection = GhidraBridge(http_client, orchestrator)
+    connection = binary_bridge.GhidraBridge(http_client)
     connection.load_program(args.ghidra_file)
-
     function_list, macros, enums, fps, aliases = connection.extractArtifacts()
     log.info("Extracted Artifacts")
+
+    # Analyze Functions with LLM
+    analysis_results: dict = {}
+    orchestrator = binary_bridge.TypeOrchestrator(base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens)
+    analysis_order: list[str] = binary_bridge.get_analysis_order(connection.all_functions, connection.call_graph)
+    for func_name in analysis_order:
+        try:
+            func_ctx = connection.get_function_context(func_name)
+            analysis_results[func_name] = orchestrator.analyze_function(func_ctx)
+        except RuntimeError as e:
+            log.warning(f"Failed to analyze {func_name}: {e}")
+    log.info(f"Analyzed {len(analysis_results)} functions with {args.model}")
+
+    # Apply analysis results
+    remove_list = []
+    for function in function_list:
+        analysis_result = analysis_results.get(function.name)
+        if analysis_result:
+            binary_bridge.apply_analysis_result(function, analysis_result)
+        else:
+            log.warning(f"Missing analysis result for {function.name}. Excluding it from harness generation.")
+            remove_list.append(function)
+    # Remove unanalyzed functions
+    for function in remove_list:
+        function_list.remove(function)
 
     comp_str_aliases = {}
     comp_mult_aliases = {}

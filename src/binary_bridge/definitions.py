@@ -1,6 +1,14 @@
 from enum import Enum, auto
 from dataclasses import dataclass, field
 
+
+@dataclass
+class FunctionContext:
+    name: str
+    signature: str
+    decompiled: str
+    callees: list[str]
+
 class BaseType(Enum):
     PRIMITIVE = auto()
     POINTER = auto()
