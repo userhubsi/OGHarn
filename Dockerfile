@@ -60,9 +60,13 @@ COPY ../.. /OGHarn
 RUN git clone https://github.com/AFLplusplus/AFLplusplus /AFLplusplus
 WORKDIR /AFLplusplus
 RUN make all -j $(nproc)
-RUN make install
 
-RUN ls /AFLplusplus
+# set up frida_mode
+WORKDIR /AFLplusplus/frida_mode
+RUN make all
+
+WORKDIR /AFLplusplus
+RUN make install
 
 WORKDIR /OGHarn
 
