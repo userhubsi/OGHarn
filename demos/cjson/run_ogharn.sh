@@ -1,1 +1,1 @@
-ogharn.py -i $PWD -o $PWD/out -n 3 --m $PWD/lib.db -h cJSON.h -r b -d  -f
+python3 /OGHarn/src/ogharn.py -i /OGHarn/demos/cjson -o /OGHarn/out/cJSON/codestral:22b -g /libcjson.so.1.7.18 -n 3 -r b -m codestral:22b -vv --max_tokens 512 -d

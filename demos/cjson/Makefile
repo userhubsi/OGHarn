@@ -44,14 +44,11 @@ all: lib lib_fuzz run_mx
 #------------------------------------------------------------------------
 
 harness: # make command used to make the harness during generation
-	# 1. Create the symlink inside the fully-writable $(OUT) directory
-	ln -sf $(TARGET_SO) $(OUT)/libcjson.so.1
-	# 2. Compile, and tell the binary to look in $(OUT) for the symlink at runtime!
 	gcc -o $(OUT)/harness.out $(OUT)/harness.c $(TARGET_SO) \
-		-Wl,-rpath,$(OUT) -I. \
+		-Wl,-rpath,$(DEPS_LDD) -I. \
 
 showmap: # command used to get coverage information about library under test
-	LD_LIBRARY_PATH=$(OUT) afl-showmap -q -O -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
+	LD_LIBRARY_PATH=$(DEPS_LDD) afl-showmap -q -O -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
 
 harness_fuzz: # compile a harness specifically for fuzzing. Pass the harness number using make harness_fuzz HARNESS_NUMBER=x
 	@ls bin || mkdir bin 
