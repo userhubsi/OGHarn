@@ -9,31 +9,32 @@ class FunctionContext:
     decompiled: str
     callees: list[str]
 
+
 class BaseType(Enum):
     PRIMITIVE = auto()
     POINTER = auto()
     STRUCT = auto()
     ARRAY = auto()
 
+
 @dataclass
 class GenericType:
     name: str  # Full name: "char *", "int" ...
     base_type: BaseType
     pointee: "GenericType" = None
-    
+
     # Logic Flags
     is_const: bool = False
 
     # Struct Traversal
-    fields: list[tuple[str, 'GenericType']] = field(default_factory=list)
+    fields: list[tuple[str, "GenericType"]] = field(default_factory=list)
 
     # Array Info
     array_count: int = None
 
     # Function Info
-    returnty: 'GenericType' = None
-    args: list['GenericType'] = field(default_factory=list)
-            
+    returnty: "GenericType" = None
+    args: list["GenericType"] = field(default_factory=list)
 
 
 class Function:
@@ -56,7 +57,6 @@ class Function:
 
         # LLM specific
         produces_state: bool = False
-
 
     def addDependency(self, dependency):
         self.dependencies.append(dependency)
@@ -82,13 +82,8 @@ class fuzz_buffer_arg:
         return f"buf arg: {self.value} arg num: {self.argnum}"
 
 
-opaque_struct_ctx = GenericType(
-    name="opaque_struct_ctx",
-    base_type=BaseType.STRUCT
-)
+opaque_struct_ctx = GenericType(name="opaque_struct_ctx", base_type=BaseType.STRUCT)
 
 opaque_struct_ctx_ptr = GenericType(
-    name="*",
-    base_type=BaseType.POINTER,
-    pointee = opaque_struct_ctx
+    name="*", base_type=BaseType.POINTER, pointee=opaque_struct_ctx
 )

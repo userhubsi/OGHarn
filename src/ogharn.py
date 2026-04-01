@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from unittest import removeHandler
-
 import binary_bridge
 import engine
 import harness_builder
@@ -19,9 +17,9 @@ import random
 import logging
 from rich.logging import RichHandler
 from ghydra.client.http_client import GhidraHTTPClient
-import binary_bridge
 
 log = logging.getLogger(__name__)
+
 
 # Dumps all dependencies between functions for debugging purposes
 def dump_dependencies(api_funcs):
@@ -44,7 +42,7 @@ def dump_definitions(functions, macros, enums, function_pointers, aliases, compa
     for api_func in functions.auxiliaryFunctions:
         api_func = functions.auxiliaryFunctions[api_func]
         function_dump.write(
-            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers) } {api_func.name}\
+            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers)} {api_func.name}\
 ({[arg.base_type + ('*' * arg.pointers) for arg in api_func.mult_args]})\
 Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_status_check[1]})\n"
         )
@@ -53,7 +51,7 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
     for api_func in functions.setupFunctions:
         api_func = functions.setupFunctions[api_func]
         function_dump.write(
-            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers) } {api_func.name}\
+            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers)} {api_func.name}\
 ({[arg.base_type + ('*' * arg.pointers) for arg in api_func.mult_args]})\
 Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_status_check[1]})\n"
         )
@@ -62,7 +60,7 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
     for api_func in functions.processingFunctions:
         api_func = functions.processingFunctions[api_func]
         function_dump.write(
-            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers) } {api_func.name}\
+            f"{api_func.mult_ret.base_type + ('*' * api_func.mult_ret.pointers)} {api_func.name}\
 ({[arg.base_type + ('*' * arg.pointers) for arg in api_func.mult_args]})\
 Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_status_check[1]})\n"
         )
@@ -168,6 +166,7 @@ def exit_routine():
             shell=True,
         )
         compiler.globalBitmap = compiler.globalBitmap.union(harness.bitmap)
+
     fstr = f"Total coverage captured between {harnessCount} files in {output_dir}/final-harnesses: {len(compiler.globalBitmap)}\n"
     os.write(sys.stdout.fileno(), b"DONE!\n")
     os.write(sys.stdout.fileno(), bytes(fstr, "utf-8"))
@@ -214,9 +213,7 @@ def getBestHarnesses(compiler, heap, limit, final_corp=False):
             if (
                 len(strongest_sequences) == totalHeap
             ):  # no sequences fully stand out, so just return a subset of them rather than just one
-                for (
-                    seq
-                ) in (
+                for seq in (
                     strongest_sequences
                 ):  # prioritize harnesses that use size arguments
                     if seq.uses_size_arg:
@@ -561,11 +558,20 @@ if __name__ == "__main__":
         "-g",
         type=str,
         required=True,
-        help="Path to file inside open ghidra project."
+        help="Path to file inside open ghidra project.",
     )
-    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address for Ghidra connector")
-    parser.add_argument("--port", type=int, default=8192, help="Port for Ghidra connector")
-    parser.add_argument("--timeout", type=int, default=30, help="Timeout for Ghidra connector")
+    parser.add_argument(
+        "--host",
+        type=str,
+        default="127.0.0.1",
+        help="Host address for Ghidra connector",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8192, help="Port for Ghidra connector"
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=30, help="Timeout for Ghidra connector"
+    )
     parser.add_argument(
         "--output",
         "-o",
@@ -645,21 +651,32 @@ if __name__ == "__main__":
         required=True,
         help="ollama model to use for function classification.",
     )
-    parser.add_argument("--base_url",
-                        type=str,
-                        default="http://host.orbstack:11434/v1",
-                        help="Base URL for the LLM API (Ollama or OpenAI-compatible)."
+    parser.add_argument(
+        "--base_url",
+        type=str,
+        default="http://host.orbstack:11434/v1",
+        help="Base URL for the LLM API (Ollama or OpenAI-compatible).",
     )
-    parser.add_argument("--max_tokens",
-                        type=int,
-                        default=512,
-                        help="Max amount of API tokens used per function."
+    parser.add_argument(
+        "--max_tokens",
+        type=int,
+        default=512,
+        help="Max amount of API tokens used per function.",
     )
-    parser.add_argument("-v", "--verbose", action="count", default=0, help="Increase verbosity")
+    parser.add_argument(
+        "-v", "--verbose", action="count", default=0, help="Increase verbosity"
+    )
 
     # setting default vals
     # Since we do not know extra headers, we operate solely on these.
-    includes = ["<stdio.h>", "<stdarg.h>", "<string.h>", "<stdlib.h>", "<stdint.h>", "<stdbool.h>"]
+    includes = [
+        "<stdio.h>",
+        "<stdarg.h>",
+        "<string.h>",
+        "<stdlib.h>",
+        "<stdint.h>",
+        "<stdbool.h>",
+    ]
     fuzzDataType = "CHARACTER_S"
     args = parser.parse_args()
 
@@ -674,7 +691,7 @@ if __name__ == "__main__":
         level=log_level,
         format="%(message)s",
         datefmt="[%X]",
-        handlers=[RichHandler(rich_tracebacks=True, markup=True)]
+        handlers=[RichHandler(rich_tracebacks=True, markup=True)],
     )
 
     numfuncs = args.numfuncs
@@ -704,12 +721,14 @@ if __name__ == "__main__":
     output_dir = pathlib.Path(args.output).resolve()
 
     if os.path.isdir(output_dir):
-        if os.listdir(output_dir) == [
-            "gen"
-        ]:  # if the only thing that exists in the output directory is gen, just get rid of it.
+        if (
+            os.listdir(output_dir) == ["gen"]
+        ):  # if the only thing that exists in the output directory is gen, just get rid of it.
             shutil.rmtree(output_dir)
         else:
-            log.warning("The provided output directory already contains artifacts from a previous harness generation trial.")
+            log.warning(
+                "The provided output directory already contains artifacts from a previous harness generation trial."
+            )
             overwrite = input("Are you sure you want to overwrite this? (y/n)\n")
             if overwrite in ["y", "yes"]:
                 shutil.rmtree(output_dir)
@@ -718,7 +737,7 @@ if __name__ == "__main__":
                 exit()
 
     # Extract Artifacts from Ghidra
-    http_client = GhidraHTTPClient(args.host, args.port, args.timeout) 
+    http_client = GhidraHTTPClient(args.host, args.port, args.timeout)
     connection = binary_bridge.GhidraBridge(http_client)
     connection.load_program(args.ghidra_file)
     function_list, macros, enums, fps, aliases = connection.extractArtifacts()
@@ -726,8 +745,12 @@ if __name__ == "__main__":
 
     # Analyze Functions with LLM
     analysis_results: dict = {}
-    orchestrator = binary_bridge.TypeOrchestrator(base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens)
-    analysis_order: list[str] = binary_bridge.get_analysis_order(connection.all_functions, connection.call_graph)
+    orchestrator = binary_bridge.TypeOrchestrator(
+        base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens
+    )
+    analysis_order: list[str] = binary_bridge.get_analysis_order(
+        connection.all_functions, connection.call_graph
+    )
     for func_name in analysis_order:
         try:
             func_ctx = connection.get_function_context(func_name)
@@ -743,7 +766,9 @@ if __name__ == "__main__":
         if analysis_result:
             binary_bridge.apply_analysis_result(function, analysis_result)
         else:
-            log.warning(f"Missing analysis result for {function.name}. Excluding it from harness generation.")
+            log.warning(
+                f"Missing analysis result for {function.name}. Excluding it from harness generation."
+            )
             remove_list.append(function)
     # Remove unanalyzed functions
     for function in remove_list:
@@ -765,7 +790,7 @@ if __name__ == "__main__":
     compatibility.process_functions(functions, function_list, blacklist)
 
     compatibility.checkrets(functions.getAllFunctions())
-    
+
     dependencies = engine.BuildDependencies(functions, compatibility)
     dependencies.buildDependencies()
 

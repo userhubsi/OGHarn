@@ -997,7 +997,7 @@ class Harness_Builder:
             var_init = "struct " + var_init
         setup = f"memcpy({name}{op}{buf_field[0]}, fuzzData, size);\n"
         if size_field:
-            setup += f"{name}{op}{size_field[0]} = {self.compatibility.check_builtin_type_compatibility(size_field[1], "INT", "size")};"
+            setup += f"{name}{op}{size_field[0]} = {self.compatibility.check_builtin_type_compatibility(size_field[1], 'INT', 'size')};"
         definition = var_init + setup
         if arg_type.pointers:
             return define_new_val_arg(
@@ -1039,13 +1039,12 @@ class Harness_Builder:
                 arg_type.base_type + "fp",
                 self.declare_fp(arg_type.base_type + "fp", arg_type.internal_type),
             )
-        
+
         # If the argument is an opaque_struct_ctx*, don't try to stack-allocate.
         # Return NULL and let explore_auxiliary_function/buildAuxiliaryVariables
         # find a producer function via the dependency system.
         if arg_type.base_type == "opaque_struct_ctx" and arg_type.pointers >= 1:
             return literal_arg("NULL")
-
 
         if arg_type.pointers and arg_type.base_type not in self.buffer_types:
             return define_new_val_arg(
@@ -1072,8 +1071,8 @@ class Harness_Builder:
                 if curr_arg.internal_type.base_type == BaseType.STRUCT:
                     resolved_type = "struct " + resolved_type
 
-                # Skip stack allocation for opaque structs 
-                if getattr(curr_arg, 'is_opaque', False) and args.definitions is None:
+                # Skip stack allocation for opaque structs
+                if getattr(curr_arg, "is_opaque", False) and args.definitions is None:
                     # Convert to NULL pointer - can't instantiate incomplete type
                     arg[argIndex] = literal_arg("NULL")
                     argIndex += 1
@@ -1134,7 +1133,7 @@ class Harness_Builder:
                         ):
                             arg_val = "size"
                         else:
-                            arg_val = f"sizeof({arguments[relationship[0]].value.strip("*").strip("&")})"
+                            arg_val = f"sizeof({arguments[relationship[0]].value.strip('*').strip('&')})"
                         newSeq.initializeDictionaryMember(currFunc.name)
                         new_arg = (
                             currFunc.name + "var" + mult_size_type.base_type + "size"

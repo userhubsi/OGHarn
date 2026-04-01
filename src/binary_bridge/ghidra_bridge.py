@@ -5,11 +5,20 @@ import json
 from collections import defaultdict, ChainMap
 from itertools import chain
 
-from .definitions import Function, BaseType, GenericType, fuzz_buffer_arg, FunctionContext, opaque_struct_ctx, opaque_struct_ctx_ptr
+from .definitions import (
+    Function,
+    BaseType,
+    GenericType,
+    fuzz_buffer_arg,
+    FunctionContext,
+    opaque_struct_ctx,
+    opaque_struct_ctx_ptr,
+)
 from ghydra.client.http_client import GhidraHTTPClient
 from ghydra.client.exceptions import GhidraAPIError, GhidraConnectionError
 
 log = logging.getLogger(__name__)
+
 
 class GhidraBridge:
     def __init__(self, client: GhidraHTTPClient):
@@ -38,26 +47,31 @@ class GhidraBridge:
         if not response.get("success", False):
             raise GhidraAPIError(f"Request to '{endpoint}' reported failure.")
         return response.get("result")
-    
+
     def _set_text_segment_bounds(self) -> tuple[int, int]:
         segments = self._request("GET", "segments") or []
         for segment in segments:
             if segment["name"] == ".text":
                 self.text_bounds = int(segment["start"], 16), int(segment["end"], 16)
-    
+
     def _sync_struct_definitions(self):
         response = self._request("GET", "structs") or []
 
         # First pass to handle references
         for struct in response:
-            self.types[struct["name"]] = GenericType(name=struct["name"], base_type=BaseType.STRUCT,)
+            self.types[struct["name"]] = GenericType(
+                name=struct["name"],
+                base_type=BaseType.STRUCT,
+            )
 
         # Second pass to resolve fields
         for struct in response:
             info = self._request("GET", struct["_links"]["self"]["href"])
             for field in info.get("fields", []):
-                self.types[struct["name"]].fields.append((field["type"], self.resolve_type(field["type"])))
-    
+                self.types[struct["name"]].fields.append(
+                    (field["type"], self.resolve_type(field["type"]))
+                )
+
     def _sync_functions(self):
         """
         Populate the functions field with engine.functions.
@@ -72,28 +86,35 @@ class GhidraBridge:
 
             # get functions
             response = self._request("GET", "functions")
-            
+
             # filter export functions and fetch more info
             function: dict
             for function in response:
-                if function["name"].startswith("_"): # compiler, linker and stdlib internals
+                if function["name"].startswith(
+                    "_"
+                ):  # compiler, linker and stdlib internals
                     continue
-                if not(self.text_bounds[0] <= int(function["address"], 16) < self.text_bounds[1]): # stubs
+                if not (
+                    self.text_bounds[0]
+                    <= int(function["address"], 16)
+                    < self.text_bounds[1]
+                ):  # stubs
                     continue
-                
 
                 # Get function info
                 info = self._request("GET", function["_links"]["self"]["href"])
 
                 # Add to function member
                 new_function = Function(
-                        addr=info["address"],
-                        name=info["name"],
-                        mult_args=[self.resolve_type(p["dataType"]) for p in info["parameters"]],
-                        mult_ret=self.resolve_type(info["returnType"])
-                    )
+                    addr=info["address"],
+                    name=info["name"],
+                    mult_args=[
+                        self.resolve_type(p["dataType"]) for p in info["parameters"]
+                    ],
+                    mult_ret=self.resolve_type(info["returnType"]),
+                )
                 # possible allocator
-                if function["name"] in exports: # internal functions
+                if function["name"] in exports:  # internal functions
                     self.api_functions[info["name"]] = new_function
                 else:
                     self.internal_functions[info["name"]] = new_function
@@ -101,14 +122,23 @@ class GhidraBridge:
         except (GhidraAPIError, GhidraConnectionError) as e:
             log.error(f"Failed to fetch functions for program. {e}")
             return
-        
+
     def _build_call_graph(self):
         log.info("Building reference graph")
-        for name, function in chain(self.api_functions.items(), self.internal_functions.items()):
-            references = self._request("GET", "xrefs", params={"from_addr": function.addr, "type": "UNCONDITIONAL_CALL"}).get("references", [])
+        for name, function in chain(
+            self.api_functions.items(), self.internal_functions.items()
+        ):
+            references = self._request(
+                "GET",
+                "xrefs",
+                params={"from_addr": function.addr, "type": "UNCONDITIONAL_CALL"},
+            ).get("references", [])
             for ref in references:
                 ref_name = ref["to_function"]["name"]
-                if ref_name != name and (ref_name in self.api_functions.keys() or ref_name in self.internal_functions.keys()):
+                if ref_name != name and (
+                    ref_name in self.api_functions.keys()
+                    or ref_name in self.internal_functions.keys()
+                ):
                     self.call_graph[name].append(ref_name)
 
     def load_program(self, program_path: str):
@@ -117,18 +147,18 @@ class GhidraBridge:
         self._request("POST", "project/open", data=json.dumps({"path": program_path}))
 
         # Trigger internal analysis
-        #self._request("POST", "analysis/run", data=json.dumps({"background": False}))
-        
+        # self._request("POST", "analysis/run", data=json.dumps({"background": False}))
+
         # Populate initial metadata
         self._set_text_segment_bounds()
         self._sync_struct_definitions()
         self._sync_functions()
         self._build_call_graph()
 
-    def resolve_type(self, decl_str: str) -> 'GenericType':
+    def resolve_type(self, decl_str: str) -> "GenericType":
         if decl_str in self.types:
             return self.types[decl_str]
-        
+
         # POINTER | ARRAY
         pointer_type_pattern = r"^\s*(?P<type>\w+)\s*(?P<suffix>(\[\d+\]|\*)+)$"
         pointer_type_match = re.match(pointer_type_pattern, decl_str)
@@ -152,22 +182,22 @@ class GhidraBridge:
             length = int(array_match.group("length")) if array_match else None
 
             new_type = GenericType(
-                name = indirection,
-                base_type = BaseType.ARRAY if array_match else BaseType.POINTER,
-                pointee = self.resolve_type(remaining_type),
-                array_count= length
+                name=indirection,
+                base_type=BaseType.ARRAY if array_match else BaseType.POINTER,
+                pointee=self.resolve_type(remaining_type),
+                array_count=length,
             )
         else:
             # PRIMITIVE
-            new_type = GenericType( name=decl_str, base_type=BaseType.PRIMITIVE)
+            new_type = GenericType(name=decl_str, base_type=BaseType.PRIMITIVE)
 
         self.types[decl_str] = new_type
         return new_type
-    
+
     def extractArtifacts(self):
         function_list: list[Function] = [f for f in self.api_functions.values()]
         return function_list, self.macros, self.enums, self.fps, self.aliases
-    
+
     def get_function_context(self, name: str) -> FunctionContext:
         """
         Fetches the function signature and decompiled C code for a given function address.
@@ -185,13 +215,10 @@ class GhidraBridge:
             decomp_res = self._request("GET", f"functions/{address}/decompile")
             decompiled = decomp_res.get("decompiled", "")
 
-            return FunctionContext(
-                name,
-                signature,
-                decompiled,
-                self.call_graph[name]
-            )
-            
+            return FunctionContext(name, signature, decompiled, self.call_graph[name])
+
         except (GhidraAPIError, GhidraConnectionError, IndexError) as e:
             log.error(f"Failed to extract context for function at {address}: {e}")
-            raise RuntimeError(f"Failed to extract context for function at {address}: {e}")
+            raise RuntimeError(
+                f"Failed to extract context for function at {address}: {e}"
+            )

@@ -1,9 +1,4 @@
-from binary_bridge.definitions import (
-    BaseType,
-    GenericType,
-    Function,
-    fuzz_buffer_arg
-)
+from binary_bridge.definitions import BaseType, GenericType, Function, fuzz_buffer_arg
 import cfile as C
 import shutil
 from copy import deepcopy
@@ -61,7 +56,6 @@ class APIfunctions:
         if funcName in self.auxiliaryFunctions:
             return self.auxiliaryFunctions[funcName]
         if funcName in self.setupFunctions:
-
             return self.setupFunctions[funcName]
         if funcName in self.processingFunctions:
             return self.processingFunctions[funcName]
@@ -196,7 +190,7 @@ class ResolvedType:
         self.internal_type = None
         self.explore_recurse = True  # small setting for self referential data types
         self.typedef_pointers = 0  # keeps track of underlying typedef pointers. ex: typedef obj* objp -- objp would have 1 underlying typedef pointer. This helps when setting struct properties
-        self.is_opaque: bool = False 
+        self.is_opaque: bool = False
 
     def __str__(self):
         return f"base type: {self.base_type} pointers: {self.pointers} const: {self.const} consumes_fuzz: {self.consumes_fuzz} underlying pointers: {self.typedef_pointers}"
@@ -223,9 +217,7 @@ class fuzz_struct_arg:
 
 
 class CheckCompatibility:
-    def __init__(
-        self, connection, mult_aliases, enums, target_func, allow_consts
-    ):
+    def __init__(self, connection, mult_aliases, enums, target_func, allow_consts):
         self.buffer_types = [
             "char",
             "unsigned char",
@@ -235,7 +227,7 @@ class CheckCompatibility:
             "uint8_t",
             "int8_t",
             "byte",
-            "undefined1"
+            "undefined1",
         ]
         self.connection = connection
         self.mult_aliases = mult_aliases
@@ -300,7 +292,14 @@ class CheckCompatibility:
     def initializeCharAlias(self):
         if "char" not in self.mult_aliases:
             self.mult_aliases["char"] = set()
-        strlist = ["unsigned char", "signed char", "uint8_t", "int8_t", "byte", "undefined1"]
+        strlist = [
+            "unsigned char",
+            "signed char",
+            "uint8_t",
+            "int8_t",
+            "byte",
+            "undefined1",
+        ]
         for strval in strlist:
             self.mult_aliases["char"].add(strval)
             if strval not in self.mult_aliases:
@@ -333,7 +332,7 @@ class CheckCompatibility:
     def convert_function_types(self, func: Function):
         mult_ret = ResolvedType()
         func.mult_ret = self.init_mult_type(func.mult_ret, mult_ret)
-        
+
         mult_args = []
         for arg in func.mult_args:
             mult_arg_obj = ResolvedType()
@@ -362,13 +361,15 @@ class CheckCompatibility:
             if mult_arg_obj.base_type not in self.type_map:
                 native_types = False
 
-            consumes_input, buf_props, size_props = mult_arg_obj.consumes_fuzz # set in init_mult_type
+            consumes_input, buf_props, size_props = (
+                mult_arg_obj.consumes_fuzz
+            )  # set in init_mult_type
 
             # only care about potentially setting string fields of structs when we're targeting a specific func
             if consumes_input:
                 fuzz_arg = None
 
-                # primitive pointer 
+                # primitive pointer
                 if not buf_props:
                     consumes_buf = True
                     aliases = self.get_aliases(mult_arg_obj)
@@ -449,7 +450,9 @@ class CheckCompatibility:
                 function.ret_status_check = status
 
     # Categorize and set status checks for each function
-    def process_functions(self, api_functions: APIfunctions, function_list: list[Function], blacklist):
+    def process_functions(
+        self, api_functions: APIfunctions, function_list: list[Function], blacklist
+    ):
         for func in function_list:
             if func.name in blacklist:
                 continue
@@ -473,7 +476,7 @@ class CheckCompatibility:
     def init_mult_type(self, curr_type: GenericType, mult_type_obj):
         # Save a reference to the generic type wrapper instead of the raw AST
         mult_type_obj.internal_type = curr_type
-        
+
         # Handle Const Qualifier
         if curr_type.is_const:
             mult_type_obj.const = True
@@ -493,12 +496,12 @@ class CheckCompatibility:
         # CASE 3: Primitive (int, char, void, etc.)
         elif curr_type.base_type == BaseType.PRIMITIVE:
             mult_type_obj.base_type = curr_type.name
-            
+
             # Check if this is a buffer (e.g., char* or void*)
             # Note: pointers were incremented in previous recursive calls
             is_buffer_type = mult_type_obj.base_type in self.buffer_types
             has_pointers = mult_type_obj.pointers > 0
-            
+
             mult_type_obj.consumes_fuzz = (
                 is_buffer_type and has_pointers,
                 None,
@@ -513,7 +516,7 @@ class CheckCompatibility:
             # Mark structs with no fields as opaque (incomplete types)
             if not curr_type.fields:
                 mult_type_obj.is_opaque = True
-            
+
             # Logic to scan struct fields for potential fuzzing targets (buffers/sizes)
             if mult_type_obj.explore_recurse:
                 buffer_field = []
@@ -522,17 +525,19 @@ class CheckCompatibility:
                 for field_name, field_type in curr_type.fields:
                     # Create a temporary multiplier object for the field
                     new_mult_arg = ResolvedType()
-                    new_mult_arg.explore_recurse = False # Usually don't recurse deeply into nested structs
-                    
+                    new_mult_arg.explore_recurse = (
+                        False  # Usually don't recurse deeply into nested structs
+                    )
+
                     # Recurse to analyze the field type
                     new_mult_arg = self.init_mult_type(field_type, new_mult_arg)
-                    
+
                     consumer, buf, size = new_mult_arg.consumes_fuzz
 
                     # Check if the field is a direct buffer (char *)
                     if consumer and not buf and not size:
                         buffer_field.append((field_name, new_mult_arg))
-                    
+
                     # Check if the field is a potential size variable (int/size_t)
                     # Note: We pass "size" as the variable name to check compatibility
                     elif self.check_builtin_type_compatibility(
@@ -544,7 +549,7 @@ class CheckCompatibility:
                 if len(buffer_field):
                     mult_type_obj.consumes_fuzz = (True, buffer_field, size_field)
                     return mult_type_obj
-            
+
             return mult_type_obj
 
         # Fallback for unhandled types (Function Pointers, etc.)
@@ -802,6 +807,7 @@ class ConvertToC:
         self.file.code.append(C.blank())
 
     """Adds typedefs for ghidra types"""
+
     def write_ghidra_typedefs(self):
         self.file.code.append(C.line("// --- Ghidra Type Definitions ---"))
         self.file.code.append(C.line("typedef uint8_t byte;"))
@@ -818,21 +824,41 @@ class ConvertToC:
 
         # Forward declare inferred structs
         self.file.code.append(C.line("// --- Inferred Struct Definitions ---"))
-        blacklist_structs = {"FILE", "lconv", "tm", "timeval", "DIR", "dirent", "EVP_PKEY_CTX", "Elf64_Dyn_AARCH64", "Elf64_Ehdr", "Elf64_Phdr", "Elf64_Rela", "Elf64_Shdr", "Elf64_Sym", "GnuBuildId", "eh_frame_hdr", "evp_pkey_ctx_st", "fde_table_entry"}
+        blacklist_structs = {
+            "FILE",
+            "lconv",
+            "tm",
+            "timeval",
+            "DIR",
+            "dirent",
+            "EVP_PKEY_CTX",
+            "Elf64_Dyn_AARCH64",
+            "Elf64_Ehdr",
+            "Elf64_Phdr",
+            "Elf64_Rela",
+            "Elf64_Shdr",
+            "Elf64_Sym",
+            "GnuBuildId",
+            "eh_frame_hdr",
+            "evp_pkey_ctx_st",
+            "fde_table_entry",
+        }
         self.file.code.append(C.blank())
 
         for type_name, generic_type in self.compatibility.connection.types.items():
             if type_name in blacklist_structs:
                 continue
             if generic_type.base_type == BaseType.STRUCT:
-                self.file.code.append(C.line(f"typedef struct {type_name} {type_name};"))
+                self.file.code.append(
+                    C.line(f"typedef struct {type_name} {type_name};")
+                )
 
     """Adds the forward declarations for Ghidra extracted artifacts"""
+
     def write_declarations(self):
         self.file.code.append(C.line("// --- Forward Declaratinos from Ghidra"))
 
         for func in self.functions.getAllFunctions():
-
             # 1. return
             ret_type = self.compatibility.resolve_type(func.mult_ret)
             if func.mult_ret.internal_type.base_type == BaseType.STRUCT:
@@ -845,7 +871,7 @@ class ConvertToC:
                 if arg.internal_type.base_type == BaseType.STRUCT:
                     arg_type = "struct " + arg_type
                 args.append(arg_type)
-            
+
             arg_str = ", ".join(args) if args else "void"
 
             # 3. Write declaration to C file
@@ -976,7 +1002,7 @@ class ConvertToC:
                         decl = f"{variable[0]} {name}[256];\n"  # If reading from filename, set a buffer size of 256
                         if self.read_from_buffer:
                             decl = f"{variable[0]} {name}[size+1];\n"  # If reading from buffer, set the size to size of read-in buffer
-                        mem = f"\tsprintf({name}, \"/tmp/{str(''.join(random.choices(string.ascii_lowercase + string.digits, k=5)))}\");"
+                        mem = f'\tsprintf({name}, "/tmp/{str("".join(random.choices(string.ascii_lowercase + string.digits, k=5)))}");'
                         varInitialization = decl + mem
                     elif variable[0] not in self.type_to_val:
                         name = variable[2]
@@ -1219,9 +1245,7 @@ class CompileHarness:
         # initializing other useful data
         self.successfulSequences = []
         self.routineSequences = []
-        self.currIterSuccesses = (
-            []
-        )  # list to temporarily hold successful harnesses before they're optimized
+        self.currIterSuccesses = []  # list to temporarily hold successful harnesses before they're optimized
         self.success = 0
         self.currIterSequences = {}
         self.failed = 0

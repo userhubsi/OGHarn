@@ -6,7 +6,12 @@ import yaml
 import logging
 import os
 import re
-from .definitions import Function, fuzz_buffer_arg, opaque_struct_ctx_ptr, FunctionContext
+from .definitions import (
+    Function,
+    fuzz_buffer_arg,
+    opaque_struct_ctx_ptr,
+    FunctionContext,
+)
 
 log = logging.getLogger(__name__)
 
@@ -67,11 +72,11 @@ def _is_local_url(url: str) -> bool:
     """Check if a URL points to a local/non-public host."""
     hostname = urlparse(url).hostname or ""
     return hostname in ("localhost", "127.0.0.1", "::1") or hostname.startswith("host.")
- 
- 
+
+
 def _build_client(base_url: str, api_key: str) -> OpenAI:
     """Build an OpenAI client, spoofing localhost headers for local endpoints.
- 
+
     Ollama rejects requests from Docker containers because the Host/Origin
     headers don't match localhost.  We inject the expected headers via a
     custom httpx client so the OpenAI SDK works transparently.
@@ -86,17 +91,17 @@ def _build_client(base_url: str, api_key: str) -> OpenAI:
             },
         )
         return OpenAI(api_key=api_key, base_url=base_url, http_client=http_client)
- 
+
     return OpenAI(api_key=api_key, base_url=base_url)
- 
- 
+
+
 class TypeOrchestrator:
     """LLM-backed function classifier for fuzzing harness generation.
- 
+
     Supports both local (Ollama) and cloud providers through the
     OpenAI-compatible chat completions API.
     """
- 
+
     def __init__(
         self,
         model_id: str,
@@ -106,7 +111,7 @@ class TypeOrchestrator:
         self.model_id = model_id
         self.max_tokens = max_tokens
         self.functions: dict = {}
- 
+
         api_key = os.environ.get("API_KEY")
         if api_key is None:
             if _is_local_url(base_url):
@@ -116,27 +121,29 @@ class TypeOrchestrator:
                     "No API key found. Set the API_KEY environment variable "
                     "or pass api_key= directly."
                 )
- 
+
         self.client = _build_client(base_url, api_key)
- 
+
     def analyze_function(self, context: FunctionContext) -> dict:
         """Classify a C function for fuzzing harness generation."""
-        prompt = _build_analysis_prompt(context.signature, context.decompiled, self._format_callees(context.callees))
+        prompt = _build_analysis_prompt(
+            context.signature, context.decompiled, self._format_callees(context.callees)
+        )
         raw_response = self._query_llm(prompt)
         result = self._parse_json_safely(raw_response)
- 
+
         if not result:
             log.error(f"Failed to extract valid JSON for {context.name}")
             return {}
- 
+
         self.functions[context.name] = result
         return result
- 
+
     def _format_callees(self, callees: list[str]) -> str:
         """Returns results from previous runs for a list of callees formatted as yaml."""
         callee_results = {c: self.functions[c] for c in callees if c in self.functions}
         return yaml.dump(callee_results, sort_keys=False, default_flow_style=False)
- 
+
     def _query_llm(self, prompt: str) -> str:
         """Send a prompt and return the raw text response."""
         try:
@@ -155,13 +162,13 @@ class TypeOrchestrator:
         except Exception as e:
             log.error(f"LLM query failed: {e}")
             return "{}"
- 
+
     def _parse_json_safely(self, text: str) -> dict:
         """Extract JSON from LLM output, stripping thinking blocks and prose."""
- 
+
         # 1. Strip <think>...</think> blocks (some models emit these despite think=False)
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
- 
+
         # 2. Try to find a JSON object containing our expected keys.
         #    We search for all top-level { ... } candidates and pick the one
         #    that looks like our schema, to avoid matching JSON-like fragments
@@ -170,16 +177,16 @@ class TypeOrchestrator:
         depth = 0
         start = None
         for i, ch in enumerate(text):
-            if ch == '{':
+            if ch == "{":
                 if depth == 0:
                     start = i
                 depth += 1
-            elif ch == '}':
+            elif ch == "}":
                 depth -= 1
                 if depth == 0 and start is not None:
-                    candidates.append(text[start:i + 1])
+                    candidates.append(text[start : i + 1])
                     start = None
- 
+
         # Prefer the candidate that matches our schema keys
         for candidate in candidates:
             try:
@@ -188,7 +195,7 @@ class TypeOrchestrator:
                     return result
             except json.JSONDecodeError:
                 continue
- 
+
         # Fallback: try any parseable candidate
         for candidate in candidates:
             try:
@@ -197,12 +204,14 @@ class TypeOrchestrator:
                     return result
             except json.JSONDecodeError:
                 continue
- 
+
         log.error(f"No valid JSON object found in LLM response ({len(text)} chars)")
         return {}
-    
 
-def get_analysis_order(functions: dict[str, Function], call_graph: dict[list]) -> list[str]:
+
+def get_analysis_order(
+    functions: dict[str, Function], call_graph: dict[list]
+) -> list[str]:
     visited = set()
     post_order_list = []
 
@@ -225,15 +234,16 @@ def get_analysis_order(functions: dict[str, Function], call_graph: dict[list]) -
 
     return post_order_list
 
+
 def apply_analysis_result(function: Function, analysis_result: dict) -> None:
     """Apply LLM classification results to a Function, with bounds validation.
- 
+
     This is a standalone function so that neither the GhidraBridge nor the
     TypeOrchestrator need to know about each other.
     """
- 
+
     num_args = len(function.mult_args)
- 
+
     # apply function category
     match analysis_result["function_role"]:
         case "SETUP":
@@ -244,11 +254,11 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
             function.category = Function.Category.AUXILIARY
         case _:
             function.category = Function.Category.PROCESSING
- 
+
     # apply state producing result
     if analysis_result["produces_state"]:
         function.mult_ret = opaque_struct_ctx_ptr
- 
+
     # apply state args (with bounds check — LLM may hallucinate indices)
     for arg in analysis_result["consumes_state_args"]:
         idx = arg - 1  # LLM returns 1-based indices
@@ -259,7 +269,7 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
                 f"LLM returned out-of-bounds consumes_state_arg {arg} for "
                 f"{function.name} (has {num_args} args), skipping."
             )
- 
+
     # apply fuzzable params (filter out-of-bounds before processing)
     valid_fuzz_params = []
     for param in analysis_result["fuzzable_params"]:
@@ -271,18 +281,18 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
                 f"LLM returned out-of-bounds fuzzable_param index {param['index']} for "
                 f"{function.name} (has {num_args} args), skipping."
             )
- 
+
     flags = [p for p in valid_fuzz_params if p["type"] == "flag"]
     buffers = [p for p in valid_fuzz_params if p["type"] == "buffer"]
     flag_counter = 0
     buffer_counter = 0
- 
+
     fuzz_args: dict = {}
     for param in valid_fuzz_params:
         argindex = param["index"] - 1
         arg_obj = function.mult_args[argindex]
- 
-        void_cast = (arg_obj.base_type == "void")
+
+        void_cast = arg_obj.base_type == "void"
         match param["type"]:
             case "flag":
                 value = f"(int)fuzzData[{flag_counter}]"
@@ -313,5 +323,5 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
             void_cast=void_cast,
         )
         fuzz_args[argindex] = fuzz_arg
- 
+
     function.fuzz_args = fuzz_args
