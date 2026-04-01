@@ -50,6 +50,9 @@ harness: # make command used to make the harness during generation
 showmap: # command used to get coverage information about library under test
 	LD_LIBRARY_PATH=$(DEPS_LDD) afl-showmap -q -O -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
 
+showmap_qasan:
+	AFL_PRELOAD=/AFLplusplus/libqasan.so LD_LIBRARY_PATH=$(OUT) afl-showmap -q -O -o $(OUT)/tempfile -- $(OUT)/harness.out $(SEED)
+
 harness_fuzz: # compile a harness specifically for fuzzing. Pass the harness number using make harness_fuzz HARNESS_NUMBER=x
 	@ls bin || mkdir bin 
 	$(eval LIB_NAME=lib_fuzz) \
