@@ -55,9 +55,6 @@ class Function:
         self.potential_arguments = [set() for i in range(0, len(self.mult_args))]
         self.fuzz_args = dict()
 
-        # LLM specific
-        produces_state: bool = False
-
     def addDependency(self, dependency):
         self.dependencies.append(dependency)
 
