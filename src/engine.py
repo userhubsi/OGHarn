@@ -1223,7 +1223,6 @@ class CompileHarness:
         compatibility,
         allow_stderr,
         target_func,
-        execute_static_version,
         allow_lincov,
         add_define_to_harness,
     ):
@@ -1238,7 +1237,6 @@ class CompileHarness:
         self.compatibility = compatibility
         self.allow_stderr = allow_stderr
         self.target_func = target_func
-        self.execute_static_version = execute_static_version
         self.allow_lincov = allow_lincov
         self.add_define_to_harness = add_define_to_harness
 
@@ -1294,111 +1292,7 @@ class CompileHarness:
         retval = self.compileHarness(sequence)
         return retval
 
-    # there are some cases where the behavior of the library under test differs depending on if it is compiled statically or dynamically. This functionality just compiles the harness statically and checks if it crashes on any inputs
-    def compileHarnessStatic(self, sequence):
-        proc = subprocess.run(
-            f"cd {self.input_dir} && OUT={self.output_dir}/gen make harness_static",
-            stderr=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            shell=True,
-        )
-        subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
-        if not proc.returncode:
-            seeds = os.listdir(f"{self.input_dir}/seeds_validcp")
-            invalidSeeds = os.listdir(f"{self.input_dir}/seeds_invalidcp")
-            for seed in seeds:
-                try:
-                    proc = subprocess.run(
-                        f"cd {self.input_dir} && OUT={self.output_dir}/gen SEED={self.input_dir}/seeds_validcp/{seed} make showmap_static",
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        shell=True,
-                        timeout=5,
-                    )
-                    subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
-                    shutil.copytree(
-                        f"{self.input_dir}/seeds_valid",
-                        f"{self.input_dir}/seeds_validcp",
-                        dirs_exist_ok=True,
-                    )
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: crashed on file: {seed} err - {proc.stdout}\n",
-                        )
-                except UnicodeDecodeError:
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: crashed on file: {seed} err - {proc.stdout}\n",
-                        )
-                except subprocess.CalledProcessError:
-                    # catch exception where we terminate OGHarn while a subprocess is running
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: process called error: {seed} err - {proc.stdout}\n",
-                        )
-                    continue
-                except subprocess.TimeoutExpired:
-                    self.failedCrash += 1
-                    return 1, "Process timed out\n"
-            for seed in invalidSeeds:
-                try:
-                    proc = subprocess.run(
-                        f"cd {self.input_dir} && OUT={self.output_dir}/gen SEED={self.input_dir}/seeds_invalidcp/{seed} make showmap_static",
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        shell=True,
-                        timeout=5,
-                    )
-                    subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
-                    shutil.copytree(
-                        f"{self.input_dir}/seeds_invalid",
-                        f"{self.input_dir}/seeds_invalidcp",
-                        dirs_exist_ok=True,
-                    )
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: crashed on file: {seed} err- {proc.stdout}\n",
-                        )
-                except UnicodeDecodeError:
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: crashed on file: {seed} err - {proc.stdout}\n",
-                        )
-                    continue
-                except subprocess.CalledProcessError:
-                    # catch exception where we terminate OGHarn while a subprocess is running
-                    if proc.returncode:
-                        self.failedCrash += 1
-                        return (
-                            proc.returncode,
-                            f"Static Execution: process called error: {seed} err - {proc.stdout}\n",
-                        )
-                    continue
-                except subprocess.TimeoutExpired:
-                    self.failedCrash += 1
-                    return 1, "Process timed out\n"
-            return 0, ""
-        else:
-            return 1, "Static Compilation: " + proc.stderr
-
     def compileHarness(self, sequence):
-        if self.execute_static_version:
-            exit_code, result = self.compileHarnessStatic(sequence)
-            if exit_code:
-                return result
         proc = subprocess.run(
             f"cd {self.input_dir} && OUT={self.output_dir}/gen make harness",
             stderr=subprocess.PIPE,

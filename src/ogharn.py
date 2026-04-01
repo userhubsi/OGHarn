@@ -603,12 +603,6 @@ if __name__ == "__main__":
                         \n\tFunctions that were successfully harnessed.\n\tstatistics of the harness generation campaign.",
     )
     parser.add_argument(
-        "--execute_both",
-        "-e",
-        action="store_true",
-        help="Run harnesses both dynamically/statically linked. Useful for linker-related crashes.",
-    )
-    parser.add_argument(
         "--fast_mode",
         "-f",
         action="store_true",
@@ -826,7 +820,6 @@ if __name__ == "__main__":
         compatibility,
         allow_stderr,
         args.target_func,
-        args.execute_both,
         allow_lincov,
         add_define_to_harness,
     )
