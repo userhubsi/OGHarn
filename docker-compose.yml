@@ -20,4 +20,5 @@ services:
       - .:/OGHarn # Sync everything
 
     extra_hosts:
+      - "host.docker.internal:host-gateway"
       - "host.orbstack:host-gateway"
