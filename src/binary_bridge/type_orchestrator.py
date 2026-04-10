@@ -15,58 +15,88 @@ from .definitions import (
 
 log = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are an automated static analysis engine for a vulnerability research pipeline. Your sole purpose is to classify C functions for fuzzing harness generation and output the results STRICTLY in JSON format.
+SYSTEM_PROMPT = """You are a static analysis engine for a vulnerability research pipeline.
+Output ONLY valid JSON matching the schema below. No text before or after.
 
-CRITICAL DIRECTIVES:
-1. NO CONVERSATION: Output exactly and ONLY valid JSON. Do not include introductory text, explanations, or concluding remarks.
-2. HEURISTICS FOR STATE VS. DATA:
-   - State Handles (`consumes_state_args`): Pointers passed to deallocators (e.g., `free()`), or pointers accessed via struct offsets (e.g., `*(int*)(ptr + 0x18)`).
-   - Fuzzable Buffers (`fuzzable_params`): Pointers passed to string/memory functions (e.g., `strlen`, `memcpy`), or pointers read byte-by-byte in a loop.
-3. ABSOLUTE MUTUAL EXCLUSIVITY: An argument index can NEVER appear in both `consumes_state_args` and `fuzzable_params`. If an argument is a library context/handle being manipulated or freed, it is strictly internal and NOT fuzzable data.
-4. SAFE DEFAULTS: If a function's role is ambiguous, default to 'AUXILIARY'. Do not label a function as 'PROCESSING' unless it clearly performs complex logic on a fuzzable buffer."""
+## FUNCTION ROLES
+- SETUP: Creates/initializes a state object or context (init, create, new, open).
+- PROCESSING: Parses, decodes, or performs complex logic on attacker-controlled data. Primary fuzzing target.
+- AUXILIARY: Cleanup, free, simple getter/setter, debug print, error formatting.
+
+## GHIDRA TYPE INFERENCE
+Ghidra often loses type information. Apply these rules:
+- A parameter typed as `long` or `undefined8` that is accessed via struct offsets (e.g., `*(int*)(param + 0x18)`) is a POINTER/HANDLE, not an integer.
+- A parameter typed as `long` or `undefined8` passed to string/memory functions (strlen, memcpy, strcpy) is a BUFFER POINTER.
+- A return value typed as `long` or `undefined8` that is subsequently passed as a state arg to PROCESSING functions MUST be treated as a pointer → produces_state = true.
+
+## ARGUMENT CLASSIFICATION (MUTUALLY EXCLUSIVE)
+consumes_state_args: Parameter indices (1-based) that are context handles or state pointers.
+  - Signs: passed to free(), accessed via offset arithmetic, passed to a callee that itself consumes state.
+fuzzable_params: Parameters carrying attacker-controlled raw data.
+  - Signs: passed to strlen/memcpy/strcmp, read byte-by-byte in a loop, described as input buffer or size.
+  - RULE: An index present in consumes_state_args MUST NOT appear in fuzzable_params. Ever.
+
+## CALLEE INFORMATION FORMAT
+Callees are listed as: <function_name> | role=<SETUP|PROCESSING|AUXILIARY> | consumes_state_args=<indices>
+Use this to infer whether a parameter in the target function is being forwarded as state.
+
+## OUTPUT SCHEMA
+{
+  "function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
+  "produces_state": true | false,
+  "consumes_state_args": [<1-based indices>],
+  "fuzzable_params": [
+    {"index": <1-based>, "type": "buffer" | "size" | "flag"}
+  ]
+}
+
+## EXAMPLES
+
+Example 1 - SETUP function:
+Signature: void* xml_parser_create(const char* encoding)
+Decompiled:
+  long result = malloc(0x48);
+  *(int*)(result + 0x10) = 0;
+  setup_encoding(result, encoding);
+  return result;
+Callees: malloc | role=AUXILIARY | consumes_state_args=[]
+         setup_encoding | role=AUXILIARY | consumes_state_args=[1]
+Output:
+{
+  "function_role": "SETUP",
+  "produces_state": true,
+  "consumes_state_args": [],
+  "fuzzable_params": [{"index": 1, "type": "buffer"}]
+}
+
+Example 2 - PROCESSING function:
+Signature: int xml_parse(void* parser, const char* buf, int len, int isFinal)
+Decompiled:
+  if (*(int*)(parser + 0x10) == 0) return -1;
+  return do_parse(parser, buf, len);
+Callees: do_parse | role=PROCESSING | consumes_state_args=[1]
+Output:
+{
+  "function_role": "PROCESSING",
+  "produces_state": false,
+  "consumes_state_args": [1],
+  "fuzzable_params": [
+    {"index": 2, "type": "buffer"},
+    {"index": 3, "type": "size"},
+    {"index": 4, "type": "flag"}
+  ]
+}"""
 
 
 def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
-    return f"""You are an expert vulnerability researcher building an automated fuzzing harness.
-Analyze the following C function and classify its arguments, role, and data flow.
-
-### TARGET FUNCTION
-Signature: {signature}
+    return f"""### SIGNATURE
+{signature}
 
 ### DECOMPILED CODE
 {ccode}
 
-### CALLEE INFORMATION
-{callee_info}
-
-### INSTRUCTIONS
-1. **FUNCTION ROLE**: 
-- 'SETUP': Creates or initializes a state object/context (e.g., init, create, new).
-- 'PROCESSING': Performs complex parsing, decoding, or logic on data. (This is the primary fuzzing target).
-- 'AUXILIARY': Cleanup, freeing memory, simple getters/setters, or debug printing.
-
-2. **STATE FLOW (A -> B)**:
-- `produces_state`: True ONLY if the function returns a complex state object, context pointer, or library handle. Returning raw data (like a string pointer or integer) is FALSE.
-- `consumes_state_args`: A list of parameter indices (1-based) representing context pointers passed *into* this function. 
-- *Hint:* If a parameter is passed to a Callee that consumes state, this function also consumes it as state. Infer pointers from Ghidra types like `long` or `undefined8` if accessed via offsets (e.g., `ptr + 0x20`).
-- if a function returns a pointer (or a Ghidra long/undefined8 that behaves like a pointer) and that returned value is subsequently passed as a 'consumes_state_arg' to 'PROCESSOR' functions, then produces_state MUST be True.
-
-3. **FUZZABLE INPUTS**:
-- Identify which parameters (if any) accept raw, potentially attacker-controlled data (like strings to parse or buffers to decode).
-- **MUTUAL EXCLUSIVITY RULE:** A parameter CANNOT be both a consumed state AND a fuzzable input. If an argument is a library context/handle (listed in `consumes_state_args`), it is strictly internal and MUST NOT be listed here.
-- Classify the fuzzable parameter as 'buffer' (e.g., char*, void*), 'size' (e.g., size_t, int length), or 'flag' (integer options).
-
-### EXPECTED JSON SCHEMA
-{{
-"function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
-"produces_state": true | false,
-"consumes_state_args": [1], 
-"fuzzable_params": [
-    {{"index": 1, "type": "buffer"}},
-    {{"index": 2, "type": "size"}}
-]
-}}"""
-
+### CALLEES (name | role | consumes_state_args)
+{callee_info}"""
 
 def _is_local_url(url: str) -> bool:
     """Check if a URL points to a local/non-public host."""
