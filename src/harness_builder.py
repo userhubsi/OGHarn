@@ -30,6 +30,7 @@ class Harness_Builder:
         arg_keys,
         fast_mode,
         allow_complex_aux_sequences,
+        feedback,
     ):
         self.functions = functions
         self.enums = enums
@@ -41,6 +42,7 @@ class Harness_Builder:
         self.arg_keys = arg_keys
         self.fast_mode = fast_mode
         self.allow_complex_aux_sequences = allow_complex_aux_sequences
+        self.feedback =feedback
 
         # extra info
         self.macroVals = [0, 1, -1, 64]
@@ -442,7 +444,7 @@ class Harness_Builder:
             seqMem = SequenceMember(currFunction.name, [])
             sequence.sequenceMembers.append(seqMem)
             heap = []
-            ogharn.analyzeHarness(sequence, heap, self.compiler)
+            ogharn.analyzeHarness(sequence, heap, self.compiler, self.feedback)
             if len(heap):
                 self.harnessed_funcs.add(sequence.sequenceMembers[-1].name)
             return ogharn.getBestHarnesses(self.compiler, heap, 10)
@@ -946,12 +948,12 @@ class Harness_Builder:
                     seq.func_targeted = True
                 latestMem = seq.sequenceMembers[-1]
                 if currFunc.name in self.functions.auxiliaryFunctions:
-                    ogharn.analyzeHarness(seq, heap, self.compiler)
+                    ogharn.analyzeHarness(seq, heap, self.compiler, self.feedback)
                     if len(heap):
                         self.harnessed_funcs.add(seq.sequenceMembers[-1].name)
                     self.compiler.currIterSequences[str(seq.sequenceMembers)] = 1
                 elif str(seq.sequenceMembers) not in self.compiler.currIterSequences:
-                    ogharn.analyzeHarness(seq, heap, self.compiler)
+                    ogharn.analyzeHarness(seq, heap, self.compiler, self.feedback)
                     if len(heap):
                         self.harnessed_funcs.add(seq.sequenceMembers[-1].name)
                     self.compiler.currIterSequences[str(seq.sequenceMembers)] = 1

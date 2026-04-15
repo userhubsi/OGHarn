@@ -17,6 +17,7 @@ import random
 import logging
 from rich.logging import RichHandler
 from ghydra.client.http_client import GhidraHTTPClient
+from harness_feedback import HarnessFeedback
 
 log = logging.getLogger(__name__)
 
@@ -243,9 +244,15 @@ def getBestHarnesses(compiler, heap, limit, final_corp=False):
 
 
 def generateHarnesses(sequence, funcName):
+    MAX_RETRIES_PER_DEPTH = 1
     global argBuilder
-    compiler.currIterSuccesses = []
-    if sequence.functionCount < numfuncs:
+ 
+    retries = 0
+    while retries <= MAX_RETRIES_PER_DEPTH:
+        compiler.currIterSuccesses = []
+        if sequence.functionCount >= numfuncs:
+            return
+ 
         localSequences = []
         currentFunction = functions.getFunction(funcName)
         prevFunctionName = None
@@ -260,8 +267,22 @@ def generateHarnesses(sequence, funcName):
                     compiler.updateIterativeLogs(harness)
                 localSequences += harnesses
                 prevFunctionName = func.otherfunctionName
+ 
+        # --- FEEDBACK CHECK: before selecting best harnesses ---
+        reclassified = feedback.check_and_reclassify()
+        if reclassified:
+            log.info(
+                f"Reclassified {reclassified} at depth "
+                f"{sequence.functionCount}, rebuilding and retrying"
+            )
+            # Rebuild the dependency graph with corrected types
+            dependencies = engine.BuildDependencies(functions, compatibility)
+            dependencies.buildDependencies()
+            retries += 1
+            continue  # re-run this depth with corrected types
+ 
+        # No reclassification needed — proceed normally
         bestHarnesses = getBestHarnesses(compiler, localSequences, 10)
-        # refreshing stdout so everything previously written isn't overwritten
         if len(bestHarnesses):
             print("")
         for harness in bestHarnesses:
@@ -271,9 +292,10 @@ def generateHarnesses(sequence, funcName):
             print("")
         for harness in bestHarnesses:
             generateHarnesses(harness, harness.sequenceMembers[-1].name)
+        return  # done with this depth
+ 
 
-
-def analyzeHarness(localsequence, heap, compiler):
+def analyzeHarness(localsequence, heap, compiler, feedback):
     check = compiler.checkSequence(localsequence)
     if type(check) is set:
         if len(check.difference(compiler.globalBitmap)) > 0:
@@ -281,6 +303,7 @@ def analyzeHarness(localsequence, heap, compiler):
             heap.append(localsequence)
             for func in localsequence.sequenceMembers:
                 compiler.totalFunctions.add(func.name)
+            feedback.record_success(localsequence)
         else:
             compiler.failedCov += 1
             compiler.updateFailedFiles(
@@ -288,8 +311,10 @@ def analyzeHarness(localsequence, heap, compiler):
             outputs to the standard error or caught exceptions\n""",
                 localsequence.cCode,
             )
+            feedback.record_failure(localsequence, "no additional coverage")
     else:
         compiler.updateFailedFiles(check, localsequence.cCode)
+        feedback.record_failure(localsequence, check)
 
 
 def process_config_file(filename):
@@ -440,6 +465,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
             )
             init_sequences = preamble_harnesses
 
+    # --- Restriction level 1: strict buffer types ---
     for seq in init_sequences:
         argBuilder.auxiliary_functions = {}
         if len(routine_sequences) and args.fast_mode:
@@ -455,6 +481,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
                     routine_sequences.append(s)
                     compiler.updateRoutineLogs(s)
 
+    # --- Restriction level 2: relaxed (void*) casts ---
     if not compiler.func_targets and not len(routine_sequences):
         log.warning(
             "No successful setup routines detected using strict buffer types, moving onto relaxed types"
@@ -477,6 +504,7 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
                         routine_sequences.append(s)
                         compiler.updateRoutineLogs(s)
 
+    # --- Restriction level 3: struct property setting ---
     if not compiler.func_targets and not len(routine_sequences):
         log.warning(
             "No successful setup routines detected using relaxed buffer types, moving onto exploring struct properties"
@@ -521,7 +549,6 @@ def begin_harnessing(argBuilder, functions, compiler, init_sequences):
     if len(bestSequences):
         if not compiler.func_targets:
             open(f"{output_dir}/debug-info/log_setup_routines.txt", "w")
-        # resetting target sequences and successful sequences to only contain minimized harness corpus
         print("")
         for seq in bestSequences:
             compiler.globalBitmap = compiler.globalBitmap.union(seq.bitmap)
@@ -658,6 +685,11 @@ if __name__ == "__main__":
         help="Max amount of API tokens used per function.",
     )
     parser.add_argument(
+        "--llm_cache",
+        action="store_true",
+        help="Cache LLM results in input_dir and use cached results instead of querying LLM if it exists.",
+    )
+    parser.add_argument(
         "-v", "--verbose", action="count", default=0, help="Increase verbosity"
     )
 
@@ -738,25 +770,31 @@ if __name__ == "__main__":
     log.info("Extracted Artifacts")
 
     # Analyze Functions with LLM
-    analysis_results: dict = {}
+#    analysis_results: dict = {}
     orchestrator = binary_bridge.TypeOrchestrator(
-        base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens
+        base_url=args.base_url, model_id=args.model, max_tokens=args.max_tokens, cache_dir=args.input,
     )
-    analysis_order: list[str] = binary_bridge.get_analysis_order(
-        connection.all_functions, connection.call_graph
-    )
-    for func_name in analysis_order:
-        try:
-            func_ctx = connection.get_function_context(func_name)
-            analysis_results[func_name] = orchestrator.analyze_function(func_ctx)
-        except RuntimeError as e:
-            log.warning(f"Failed to analyze {func_name}: {e}")
-    log.info(f"Analyzed {len(analysis_results)} functions with {args.model}")
+
+    if not args.llm_cache or not orchestrator.import_llm_cache():
+        analysis_order: list[str] = binary_bridge.get_analysis_order(
+            connection.all_functions, connection.call_graph
+        )
+        for func_name in analysis_order:
+            try:
+                func_ctx = connection.get_function_context(func_name)
+#                analysis_results[func_name] = orchestrator.analyze_function(func_ctx)
+                orchestrator.analyze_function(func_ctx)
+            except RuntimeError as e:
+                log.warning(f"Failed to analyze {func_name}: {e}")
+        log.info(f"Analyzed {len(orchestrator.functions)} functions with {args.model}")
+        orchestrator.export_llm_cache()
+
+#    analysis_results = orchestrator.functions
 
     # Apply analysis results
     remove_list = []
     for function in function_list:
-        analysis_result = analysis_results.get(function.name)
+        analysis_result = orchestrator.functions.get(function.name)
         if analysis_result:
             binary_bridge.apply_analysis_result(function, analysis_result)
         else:
@@ -806,9 +844,6 @@ if __name__ == "__main__":
         f"{input_dir}/seeds_invalid", f"{input_dir}/seeds_invalidcp", dirs_exist_ok=True
     )
 
-    # NOTE: This may need to be adjusted to correctly link against the target binary.
-    # For this purpose we need to know the binary file of the library.
-    # TODO: pass ghidra-file or other find other way to find the correct binary file to link against.
     compiler = engine.CompileHarness(
         input_dir,
         output_dir,
@@ -823,6 +858,14 @@ if __name__ == "__main__":
         allow_lincov,
         add_define_to_harness,
     )
+
+    feedback = HarnessFeedback(
+        orchestrator=orchestrator,
+        bridge=connection,
+        compatibility=compatibility,
+        api_functions=functions,
+    )
+
     argBuilder = harness_builder.Harness_Builder(
         functions,
         enums,
@@ -834,6 +877,7 @@ if __name__ == "__main__":
         arg_keys,
         args.fast_mode,
         allow_complex_aux_sequences,
+        feedback,
     )
 
     init_sequences = [engine.Sequence()]
