@@ -96,7 +96,9 @@ def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
 {ccode}
 
 ### CALLEES (name | role | consumes_state_args)
-{callee_info}"""
+{callee_info}
+
+Respond with exactly: {{"function_role": ..., "produces_state": ..., "consumes_state_args": [...], "fuzzable_params": [...]}}"""
 
 def _is_local_url(url: str) -> bool:
     """Check if a URL points to a local/non-public host."""
@@ -159,15 +161,17 @@ class TypeOrchestrator:
         prompt = _build_analysis_prompt(
             context.signature, context.decompiled, self._format_callees(context.callees)
         )
-        raw_response = self._query_llm(prompt)
-        result = self._parse_json_safely(raw_response)
+        for attempt in range(3):
+            raw_response = self._query_llm(prompt)
+            result = self._parse_json_safely(raw_response)
 
-        if not result:
-            log.error(f"Failed to extract valid JSON for {context.name}")
-            return {}
-
-        self.functions[context.name] = result
-        return result
+            if result and "function_role" in result and "produces_state" in result and "consumes_state_args" in result and "fuzzable_params" in result:
+                self.functions[context.name] = result
+                return result
+            
+            log.warning(f"Attempt {attempt + 1}/3 failed for {context.name}")
+        log.error(f"Failed to extract valid JSON for {context.name} after 3 attempts")
+        return {}
 
     def _format_callees(self, callees: list[str]) -> str:
         """Returns results from previous runs for a list of callees formatted as yaml."""
@@ -185,6 +189,7 @@ class TypeOrchestrator:
                 ],
                 temperature=0,
                 max_tokens=self.max_tokens,
+                response_format={"type": "json_object"},
             )
             content = response.choices[0].message.content
             log.debug(f"LLM response:\n{content}")
@@ -275,7 +280,7 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
     num_args = len(function.mult_args)
 
     # apply function category
-    match analysis_result["function_role"]:
+    match analysis_result.get("function_role", "AUXILIARY"):
         case "SETUP":
             function.category = Function.Category.SETUP
         case "PROCESSING":
@@ -286,12 +291,17 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
             function.category = Function.Category.PROCESSING
 
     # apply state producing result
-    if analysis_result["produces_state"]:
+    if analysis_result.get("produces_state", False):
         function.mult_ret = opaque_struct_ctx_ptr
 
     # apply state args (with bounds check — LLM may hallucinate indices)
-    for arg in analysis_result["consumes_state_args"]:
-        idx = arg - 1  # LLM returns 1-based indices
+    for arg in analysis_result.get("consumes_state_args", []):
+        try:
+            idx = int(arg) - 1
+        except (ValueError, TypeError):
+            log.warning(f"Invalid consumes_state_arg '{arg}' for {function.name}, skipping.")
+            continue
+
         if 0 <= idx < num_args:
             function.mult_args[idx] = opaque_struct_ctx_ptr
         else:
@@ -302,8 +312,13 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
 
     # apply fuzzable params (filter out-of-bounds before processing)
     valid_fuzz_params = []
-    for param in analysis_result["fuzzable_params"]:
-        idx = param["index"] - 1
+    for param in analysis_result.get("fuzzable_params", []):
+        try:
+            idx = int(param["index"]) - 1
+        except (ValueError, TypeError, KeyError):
+            log.warning(f"Invalid fuzzable_param {param} for {function.name}, skipping.")
+            continue
+
         if 0 <= idx < num_args:
             valid_fuzz_params.append(param)
         else:
