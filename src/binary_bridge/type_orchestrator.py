@@ -7,13 +7,19 @@ import logging
 import os
 import re
 from .definitions import (
+    BaseType,
     Function,
     fuzz_buffer_arg,
     opaque_struct_ctx_ptr,
+    generic_char_ptr,
+    generic_size_t,
+    generic_int,
     FunctionContext,
 )
 
 log = logging.getLogger(__name__)
+logging.getLogger("openai").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 SYSTEM_PROMPT = """You are a static analysis engine for a vulnerability research pipeline.
 Output ONLY valid JSON matching the schema below. No text before or after.
@@ -139,7 +145,9 @@ class TypeOrchestrator:
         model_id: str,
         base_url: str,
         max_tokens: int,
+        cache_dir: str,
     ):
+        self.llm_cache = os.path.join(cache_dir, "llm_cache.json")
         self.model_id = model_id
         self.max_tokens = max_tokens
         self.functions: dict = {}
@@ -176,10 +184,11 @@ class TypeOrchestrator:
     def _format_callees(self, callees: list[str]) -> str:
         """Returns results from previous runs for a list of callees formatted as yaml."""
         callee_results = {c: self.functions[c] for c in callees if c in self.functions}
-        return yaml.dump(callee_results, sort_keys=False, default_flow_style=False)
+        return yaml.dump(callee_results, sort_keys=False, default_flow_style=None)
 
     def _query_llm(self, prompt: str) -> str:
         """Send a prompt and return the raw text response."""
+        log.debug(f"Querying: \n {prompt}")
         try:
             response = self.client.chat.completions.create(
                 model=self.model_id,
@@ -189,7 +198,6 @@ class TypeOrchestrator:
                 ],
                 temperature=0,
                 max_tokens=self.max_tokens,
-                response_format={"type": "json_object"},
             )
             content = response.choices[0].message.content
             log.debug(f"LLM response:\n{content}")
@@ -201,7 +209,7 @@ class TypeOrchestrator:
     def _parse_json_safely(self, text: str) -> dict:
         """Extract JSON from LLM output, stripping thinking blocks and prose."""
 
-        # 1. Strip <think>...</think> blocks (some models emit these despite think=False)
+        # 1. Strip <think>...</think> blocks
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
 
         # 2. Try to find a JSON object containing our expected keys.
@@ -243,6 +251,20 @@ class TypeOrchestrator:
         log.error(f"No valid JSON object found in LLM response ({len(text)} chars)")
         return {}
 
+    def export_llm_cache(self):
+        with open(self.llm_cache, 'w') as f:
+            json.dump(self.functions, f)
+
+    def import_llm_cache(self):
+        try:
+            with open(self.llm_cache, 'r') as f:
+                self.functions = json.load(f)
+                return True
+        except FileNotFoundError:
+            return False
+        except Exception as e:
+            log.warning(f"Error occured during cache import: {e}")
+            return False
 
 def get_analysis_order(
     functions: dict[str, Function], call_graph: dict[list]
@@ -337,12 +359,18 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
         argindex = param["index"] - 1
         arg_obj = function.mult_args[argindex]
 
-        void_cast = arg_obj.base_type == "void"
+        void_cast = arg_obj.base_type == BaseType.POINTER and arg_obj.pointee is not None and arg_obj.pointee.name == "void"
         match param["type"]:
             case "flag":
+                function.mult_args[argindex] = generic_int
+
                 value = f"(int)fuzzData[{flag_counter}]"
                 flag_counter += 1
             case "buffer":
+                # Set non 'void *' buffer args to 'char *'
+                if not void_cast:
+                    function.mult_args[argindex] = generic_char_ptr
+
                 base_ptr = f"(fuzzData + {len(flags)})"
                 if len(buffers) > 1:
                     split_size = f"((size - {len(flags)}) / {len(buffers)})"
@@ -350,6 +378,8 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
                     buffer_counter += 1
                 value = f"(void *){base_ptr}" if void_cast else base_ptr
             case "size":
+                function.mult_args[argindex] = generic_size_t
+
                 if len(buffers) > 1:
                     value = f"((size - {len(flags)}) / {len(buffers)})"
                 else:
@@ -362,7 +392,7 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
                 )
                 value = "fuzzData"
         fuzz_arg = fuzz_buffer_arg(
-            type=arg_obj,
+            type=function.mult_args[argindex],
             value=value,
             argnum=argindex,
             void_cast=void_cast,

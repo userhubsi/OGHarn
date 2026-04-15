@@ -1,5 +1,6 @@
 from enum import Enum, auto
 from dataclasses import dataclass, field
+from typing import Generic
 
 
 @dataclass
@@ -79,8 +80,17 @@ class fuzz_buffer_arg:
         return f"buf arg: {self.value} arg num: {self.argnum}"
 
 
+# Opaque Struct
 opaque_struct_ctx = GenericType(name="opaque_struct_ctx", base_type=BaseType.STRUCT)
-
 opaque_struct_ctx_ptr = GenericType(
     name="*", base_type=BaseType.POINTER, pointee=opaque_struct_ctx
 )
+
+# Fuzzing-relevant types
+generic_char_ptr = GenericType(
+    name="*", base_type=BaseType.POINTER, pointee=GenericType(
+        name="char", base_type=BaseType.PRIMITIVE
+    )
+)
+generic_size_t = GenericType(name="size_t", base_type=BaseType.PRIMITIVE)
+generic_int = GenericType(name="int", base_type=BaseType.PRIMITIVE)
