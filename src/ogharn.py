@@ -276,6 +276,9 @@ def generateHarnesses(sequence, funcName):
                 f"{sequence.functionCount}, rebuilding and retrying"
             )
             # Rebuild the dependency graph with corrected types
+            for func in functions.getAllFunctions():
+                func.dependencies = []
+                func.reverseDependencies = []
             dependencies = engine.BuildDependencies(functions, compatibility)
             dependencies.buildDependencies()
             retries += 1

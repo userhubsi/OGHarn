@@ -212,13 +212,6 @@ class HarnessFeedback:
             log.warning(f"LLM reclassification for {func_name} returned no usable result")
             return False
 
-        raw_response = self.orchestrator._query_llm(prompt)
-        result = self.orchestrator._parse_json_safely(raw_response)
-
-        if not result or "function_role" not in result:
-            log.warning(f"LLM reclassification for {func_name} returned no usable result")
-            return False
-
         # 4. Check if the result actually changed
         old_result = self.orchestrator.functions.get(func_name, {})
         if result == old_result:
@@ -243,9 +236,10 @@ class HarnessFeedback:
         function.dependencies = []
         function.reverseDependencies = []
 
-        apply_analysis_result(function, result)
-        log.info(f"Changed Declaration:\n  old: {extern_decl}\n  new: {self._format_extern_declaration(function)}")
+        apply_analysis_result(function, old_result) # restore previous state
+        apply_analysis_result(function, result)  # apply reclassified stuff
         self.compatibility.convert_function_types(function)
+        log.info(f"Changed Declaration:\n  old: {extern_decl}\n  new: {self._format_extern_declaration(function)}")
 
         # Reset stats so the function gets a fresh evaluation
         stats.success = 0
