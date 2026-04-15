@@ -4,6 +4,7 @@ import logging
 import json
 from collections import defaultdict, ChainMap
 from itertools import chain
+from copy import deepcopy
 
 from .definitions import (
     Function,
@@ -18,7 +19,7 @@ from ghydra.client.http_client import GhidraHTTPClient
 from ghydra.client.exceptions import GhidraAPIError, GhidraConnectionError
 
 log = logging.getLogger(__name__)
-
+logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 class GhidraBridge:
     def __init__(self, client: GhidraHTTPClient):
@@ -195,7 +196,7 @@ class GhidraBridge:
         return new_type
 
     def extractArtifacts(self):
-        function_list: list[Function] = [f for f in self.api_functions.values()]
+        function_list: list[Function] = [deepcopy(f) for f in self.api_functions.values()]
         return function_list, self.macros, self.enums, self.fps, self.aliases
 
     def get_function_context(self, name: str) -> FunctionContext:
