@@ -82,11 +82,11 @@ class GhidraBridge:
         """
         # Get export symbols
         try:
-            response = self._request("GET", "symbols/exports")
+            response = self._request("GET", "symbols/exports", params={"limit": 1000})
             exports: set[str] = {symbol["name"] for symbol in response}
 
             # get functions
-            response = self._request("GET", "functions")
+            response = self._request("GET", "functions", params={"limit": 1000})
 
             # filter export functions and fetch more info
             function: dict
@@ -132,7 +132,7 @@ class GhidraBridge:
             references = self._request(
                 "GET",
                 "xrefs",
-                params={"from_addr": function.addr, "type": "UNCONDITIONAL_CALL"},
+                params={"limit": 1000, "from_addr": function.addr, "type": "UNCONDITIONAL_CALL"},
             ).get("references", [])
             for ref in references:
                 ref_name = ref["to_function"]["name"]
