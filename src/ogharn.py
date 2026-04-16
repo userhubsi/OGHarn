@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import binary_bridge
+from binary_bridge import ghidra_bridge
 import engine
 import harness_builder
 import os
@@ -786,7 +787,11 @@ if __name__ == "__main__":
             try:
                 func_ctx = connection.get_function_context(func_name)
 #                analysis_results[func_name] = orchestrator.analyze_function(func_ctx)
-                orchestrator.analyze_function(func_ctx)
+                if func_name in connection.api_functions:
+                    orchestrator.analyze_function(func_ctx)
+                else:
+                    new_name = orchestrator.rename_function(func_ctx)
+                    ghidra_bridge.rename_function(func_name, new_name)
             except RuntimeError as e:
                 log.warning(f"Failed to analyze {func_name}: {e}")
         log.info(f"Analyzed {len(orchestrator.functions)} functions with {args.model}")

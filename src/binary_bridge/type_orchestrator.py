@@ -93,6 +93,21 @@ Output:
   ]
 }"""
 
+RENAME_SYSTEM_PROMPT = """You are a reverse engineering assistant. Your task is to rename a stripped binary function based on its decompiled code and callees.
+Output ONLY valid JSON. No text before or after.
+
+## OUTPUT SCHEMA
+{
+  "name": "<descriptive_snake_case_name>"
+}
+
+## NAMING RULES
+- Use snake_case
+- Be concise but descriptive (2-4 words max)
+- Reflect what the function does, not what it returns
+- If it clearly wraps or delegates to a named callee, reflect that: e.g. "buf_append_u16"
+"""
+
 
 def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
     return f"""### SIGNATURE
@@ -105,6 +120,19 @@ def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
 {callee_info}
 
 Respond with exactly: {{"function_role": ..., "produces_state": ..., "consumes_state_args": [...], "fuzzable_params": [...]}}"""
+
+def _build_rename_prompt(context: FunctionContext) -> str:
+    return f"""### SIGNATURE
+{context.signature}
+
+### CALLEES
+{', '.join(context.callees) if context.callees else 'none'}
+
+### DECOMPILED CODE (truncated)
+{context.decompiled[:1500]}
+
+Respond with exactly: {{"name": "<name>"}}"""
+
 
 def _is_local_url(url: str) -> bool:
     """Check if a URL points to a local/non-public host."""
@@ -180,6 +208,30 @@ class TypeOrchestrator:
             log.warning(f"Attempt {attempt + 1}/3 failed for {context.name}")
         log.error(f"Failed to extract valid JSON for {context.name} after 3 attempts")
         return {}
+    
+    def rename_function(self, context: FunctionContext) -> str:
+        """Get a better name for generic internal functions"""
+        prompt = _build_rename_prompt(context)
+        for attempt in range(3):
+            raw_response = self.client.chat.completions.create(
+                model=self.model_id,
+                messages=[
+                    {"role": "system", "content": RENAME_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0,
+                max_tokens=self.max_tokens,
+            )
+            content = raw_response.choices[0].message.content
+            log.debug(f"LLM response:\n{content}")
+            result = self._parse_json_safely(content)
+
+            if result and "name" in result:
+                return result.get("name", context.name)
+            
+            log.warning(f"Attempt {attempt + 1}/3 failed for {context.name}")
+        log.error(f"Failed to extract valid JSON for {context.name} after 3 attempts")
+        return context.name
 
     def _format_callees(self, callees: list[str]) -> str:
         """Returns results from previous runs for a list of callees formatted as yaml."""
