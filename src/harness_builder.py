@@ -1047,6 +1047,9 @@ class Harness_Builder:
         # find a producer function via the dependency system.
         if arg_type.base_type == "opaque_struct_ctx" and arg_type.pointers >= 1:
             return literal_arg("NULL")
+        
+        if arg_type.base_type == "void" or arg_type.base_type == "undefined":
+            return literal_arg("NULL")
 
         if arg_type.pointers and arg_type.base_type not in self.buffer_types:
             return define_new_val_arg(
