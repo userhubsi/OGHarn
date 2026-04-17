@@ -850,7 +850,7 @@ class ConvertToC:
                 continue
             if generic_type.base_type == BaseType.STRUCT:
                 self.file.code.append(
-                    C.line(f"typedef struct {type_name} {type_name};")
+                    C.line(f"struct {type_name};")
                 )
 
     """Adds the forward declarations for Ghidra extracted artifacts"""
@@ -1069,6 +1069,10 @@ class ConvertToC:
 
 
 class Dependency:
+    RETURN_TO_ARG = 2
+    ARG_TO_ARG = 3
+    OUTPUT_ARG_TO_ARG = 4
+
     def __init__(
         self,
         otherfunctionName,
@@ -1181,11 +1185,11 @@ class BuildDependencies:
                 if addBothWays:
                     func.addDependency(
                         Dependency(
-                            posterior_func.name, post_arg_index, -1, None, None, 2
+                            posterior_func.name, post_arg_index, -1, None, None, Dependency.RETURN_TO_ARG
                         )
                     )
                 posterior_func.addReverseDependency(
-                    Dependency(func.name, -1, post_arg_index, None, None, 2)
+                    Dependency(func.name, -1, post_arg_index, None, None, Dependency.RETURN_TO_ARG)
                 )
             arg_index = 0
             for arg in func.mult_args:
@@ -1200,11 +1204,11 @@ class BuildDependencies:
                                 arg_index,
                                 None,
                                 None,
-                                3,
+                                Dependency.ARG_TO_ARG,
                             )
                         )
                     posterior_func.addReverseDependency(
-                        Dependency(func.name, arg_index, post_arg_index, None, None, 3)
+                        Dependency(func.name, arg_index, post_arg_index, None, None, Dependency.ARG_TO_ARG)
                     )
                 arg_index += 1
             post_arg_index += 1
