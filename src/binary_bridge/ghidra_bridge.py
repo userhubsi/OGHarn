@@ -228,7 +228,7 @@ class GhidraBridge:
         """Rename a function in the loaded ghidra project"""
         try:
             address = self.internal_functions[name].addr
-            self._request("PATCH", f"functions/{address}", data=json.dumps({"name": new_name}))
+            self._request("PATCH", f"functions/{address}", data={"name": new_name})
             func = self.internal_functions.pop(name)
             func.name = new_name
             self.internal_functions[new_name] = func

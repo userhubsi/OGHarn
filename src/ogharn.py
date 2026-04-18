@@ -803,7 +803,7 @@ if __name__ == "__main__":
                     orchestrator.analyze_function(func_ctx)
                 else:
                     new_name = orchestrator.rename_function(func_ctx)
-                    ghidra_bridge.rename_function(func_name, new_name)
+                    connection.rename_function(func_name, new_name)
             except RuntimeError as e:
                 log.warning(f"Failed to analyze {func_name}: {e}")
         log.info(f"Analyzed {len(orchestrator.functions)} functions with {args.model}")
