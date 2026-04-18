@@ -216,6 +216,7 @@ class HarnessFeedback:
         old_result = self.orchestrator.functions.get(func_name, {})
         if result == old_result:
             log.info(f"LLM returned same classification for {func_name}, no change")
+            stats.reclassification_count = MAX_RECLASSIFICATIONS  # stop retrying
             return False
 
         # 5. Apply the new classification
@@ -236,7 +237,6 @@ class HarnessFeedback:
         function.dependencies = []
         function.reverseDependencies = []
 
-        apply_analysis_result(function, old_result) # restore previous state
         apply_analysis_result(function, result)  # apply reclassified stuff
         self.compatibility.convert_function_types(function)
         log.info(f"Changed Declaration:\n  old: {extern_decl}\n  new: {self._format_extern_declaration(function)}")
