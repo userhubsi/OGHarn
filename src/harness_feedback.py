@@ -439,6 +439,9 @@ def _build_reclassification_prompt(
 ### TARGET FUNCTION
 Name: {func_context.name}
 
+### DECOMPILED CODE
+{func_context.decompiled}
+
 ### CURRENT INFERRED EXTERN DECLARATION (possibly wrong)
 {extern_decl}
 
