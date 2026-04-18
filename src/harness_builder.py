@@ -2,6 +2,8 @@ import itertools
 from copy import deepcopy
 import ogharn
 import random
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import queue
 from engine import (
     SequenceMember,
     literal_arg,
@@ -925,6 +927,7 @@ class Harness_Builder:
                         argRelationships,
                     )
                     non_injectable_choices.append(non_injectable_args)
+        all_seqs = []
         for arg in currentArgSequence:
             if currFunc.name in self.arg_keys:
                 new_args = list(arg)
@@ -946,17 +949,34 @@ class Harness_Builder:
                         )
                 if targetedFunc:
                     seq.func_targeted = True
-                latestMem = seq.sequenceMembers[-1]
-                if currFunc.name in self.functions.auxiliaryFunctions:
-                    ogharn.analyzeHarness(seq, heap, self.compiler, self.feedback)
-                    if len(heap):
+                is_aux = currFunc.name in self.functions.auxiliaryFunctions
+                all_seqs.append((seq, is_aux))
+        
+        worker_pool = queue.Queue()
+        for i in range(self.compiler.num_workers):
+            worker_pool.put(i)
+        
+        def evaluate(item):
+            seq, is_aux = item
+            seq_key = str(seq.sequenceMembers)
+            if not is_aux:
+                with self.compiler._lock:
+                    if seq_key in self.compiler.currIterSequences:
+                        return
+            worker_id = worker_pool.get()
+            try:
+                success = ogharn.analyzeHarness(seq, heap, self.compiler, self.feedback, worker_id)
+                with self.compiler._lock:
+                    if success:
                         self.harnessed_funcs.add(seq.sequenceMembers[-1].name)
-                    self.compiler.currIterSequences[str(seq.sequenceMembers)] = 1
-                elif str(seq.sequenceMembers) not in self.compiler.currIterSequences:
-                    ogharn.analyzeHarness(seq, heap, self.compiler, self.feedback)
-                    if len(heap):
-                        self.harnessed_funcs.add(seq.sequenceMembers[-1].name)
-                    self.compiler.currIterSequences[str(seq.sequenceMembers)] = 1
+                    self.compiler.currIterSequences[seq_key] = 1
+            finally:
+                worker_pool.put(worker_id)
+
+        with ThreadPoolExecutor(max_workers=self.compiler.num_workers) as executor:
+            futures = [executor.submit(evaluate, item) for item in all_seqs]
+            for future in as_completed(futures):
+                future.result()
         if currFunc.name in self.functions.auxiliaryFunctions:
             return heap
         return ogharn.getBestHarnesses(self.compiler, heap, float("inf"))

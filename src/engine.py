@@ -10,6 +10,7 @@ import pathlib
 import os
 import sys
 import logging
+import threading
 
 """Represents a function contained in the header file of an api:
     -name represents the name of the function
@@ -1229,6 +1230,7 @@ class CompileHarness:
         target_func,
         allow_lincov,
         add_define_to_harness,
+        num_workers=1,
     ):
         # constructor arguments
         self.input_dir = input_dir
@@ -1268,7 +1270,16 @@ class CompileHarness:
             open(f"{self.output_dir}/debug-info/log_failed.txt", "w")
             open(f"{self.output_dir}/debug-info/log_setup_routines.txt", "w")
 
-    def checkSequence(self, sequence):
+        self.num_workers = num_workers
+        self._lock = threading.Lock()
+        for i in range(num_workers):
+            worker_dir = f"{self.output_dir}/gen/worker{i}"
+            os.makedirs(worker_dir, exist_ok=True)
+            shutil.copytree(input_dir + "/seeds_valid",   f"{worker_dir}/seeds_validcp", dirs_exist_ok=True)
+            shutil.copytree(input_dir + "/seeds_invalid", f"{worker_dir}/seeds_invalidcp", dirs_exist_ok=True)
+
+    def checkSequence(self, sequence, worker_id=0):
+        worker_dir = f"{self.output_dir}/gen/worker{worker_id}"
         newHarness = ConvertToC(
             sequence,
             self.includes,
@@ -1278,27 +1289,32 @@ class CompileHarness:
             self.compatibility,
             self.add_define_to_harness,
         )
-        currentHarness = open(f"{self.output_dir}/gen/harness.c", "w")
+        currentHarness = open(f"{worker_dir}/harness.c", "w")
         convertedHarness = str(newHarness.Convert())
         sequence.cCode = convertedHarness
         currentHarness.write(convertedHarness)
         currentHarness.close()
 
-        # stat tracking
-        newTime = time.time()
-        if (newTime - self.currTime) / 60 > self.minute:
-            statFile = open(f"{self.output_dir}/debug-info/log_stats", "a")
-            statFile.write(
-                f"{self.minute}, {self.success + self.failedComp + self.failedCov + self.failedCrash}, {self.success}, {self.failedComp}, {self.failedCov}, {self.failedCrash}, {len(self.globalBitmap)}, {len(self.totalFunctions)}\n"
-            )
-            statFile.close()
-            self.minute += 1
-        retval = self.compileHarness(sequence)
+        with self._lock:
+            # stat tracking
+            newTime = time.time()
+            if (newTime - self.currTime) / 60 > self.minute:
+                statFile = open(f"{self.output_dir}/debug-info/log_stats", "a")
+                statFile.write(
+                    f"{self.minute}, {self.success + self.failedComp + self.failedCov + self.failedCrash}, {self.success}, {self.failedComp}, {self.failedCov}, {self.failedCrash}, {len(self.globalBitmap)}, {len(self.totalFunctions)}\n"
+                )
+                statFile.close()
+                self.minute += 1
+        retval = self.compileHarness(sequence, worker_id)
         return retval
 
-    def compileHarness(self, sequence):
+    def compileHarness(self, sequence, worker_id=0):
+        worker_dir = f"{self.output_dir}/gen/worker{worker_id}"
+        seeds_validcp   = f"{worker_dir}/seeds_validcp"
+        seeds_invalidcp = f"{worker_dir}/seeds_invalidcp"
+
         proc = subprocess.run(
-            f"cd {self.input_dir} && OUT={self.output_dir}/gen make harness",
+            f"cd {self.input_dir} && OUT={worker_dir} make harness",
             stderr=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -1307,8 +1323,8 @@ class CompileHarness:
         subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
         if not proc.returncode:
             totalBitmap = set()
-            seeds = os.listdir(f"{self.input_dir}/seeds_validcp")
-            invalidSeeds = os.listdir(f"{self.input_dir}/seeds_invalidcp")
+            seeds = os.listdir(seeds_validcp)
+            invalidSeeds = os.listdir(seeds_invalidcp)
             seedMaps = []
             unique_cov = False
             const_increase_amount = -1
@@ -1316,7 +1332,7 @@ class CompileHarness:
             for seed in seeds:
                 try:
                     proc = subprocess.run(
-                        f"cd {self.input_dir} && OUT={self.output_dir}/gen SEED={self.input_dir}/seeds_validcp/{seed} make showmap_qasan",
+                        f"cd {self.input_dir} && OUT={worker_dir} SEED={seeds_validcp}/{seed} make showmap_qasan",
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,
@@ -1326,15 +1342,16 @@ class CompileHarness:
                     subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
                     shutil.copytree(
                         f"{self.input_dir}/seeds_valid",
-                        f"{self.input_dir}/seeds_validcp",
+                        seeds_validcp,
                         dirs_exist_ok=True,
                     )
                     if proc.returncode:
-                        self.failedCrash += 1
+                        with self._lock:
+                            self.failedCrash += 1
                         return f"crashed on file: {seed} err - {proc.stdout}\n"
                     if (not len(proc.stderr)) or self.allow_stderr:
                         currBitmap = self.getBitmap(
-                            open(f"{self.output_dir}/gen/tempfile", "r")
+                            open(f"{worker_dir}/tempfile", "r")
                         )
                         # only need to check if we're gaining unique coverage if no other seed inputs have demonstrated that.
                         if seed in sequence.seedCov:
@@ -1356,12 +1373,13 @@ class CompileHarness:
                         totalBitmap = totalBitmap.union(currBitmap)
                 except UnicodeDecodeError:
                     if proc.returncode:
-                        self.failedCrash += 1
+                        with self._lock:
+                            self.failedCrash += 1
                         return f"crashed on file: {seed} err - {proc.stdout}\n"
                     # If the standard error spits out some random bytes a decoding exception can occur. If we don't care about the standard error then we leave this
                     if self.allow_stderr:
                         currBitmap = self.getBitmap(
-                            open(f"{self.output_dir}/gen/tempfile", "r")
+                            open(f"{worker_dir}/tempfile", "r")
                         )
                         if seed in sequence.seedCov:
                             if const_increase_amount < 0:
@@ -1382,7 +1400,7 @@ class CompileHarness:
                         totalBitmap = totalBitmap.union(currBitmap)
                     shutil.copytree(
                         f"{self.input_dir}/seeds_valid",
-                        f"{self.input_dir}/seeds_validcp",
+                        seeds_validcp,
                         dirs_exist_ok=True,
                     )
                     continue
@@ -1393,19 +1411,22 @@ class CompileHarness:
                     # catch exception where we terminate OGHarn while a subprocess is running
                     continue
                 except subprocess.TimeoutExpired:
-                    self.failedCrash += 1
+                    with self._lock:
+                        self.failedCrash += 1
                     return "Process timed out\n"
             if not unique_cov and sequence.setupLen:
-                self.failedCov += 1
+                with self._lock:
+                    self.failedCov += 1
                 return "no unique coverage observed between seeds\n"
             if (const_increase and sequence.setupLen) and not self.allow_lincov:
-                self.failedCov += 1
+                with self._lock:
+                    self.failedCov += 1
                 return "constant coverage increase between seeds\n"
             uninteresting_cov = True
             for seed in invalidSeeds:
                 try:
                     proc = subprocess.run(
-                        f"cd {self.input_dir} && OUT={self.output_dir}/gen SEED={self.input_dir}/seeds_invalidcp/{seed} make showmap",
+                        f"cd {self.input_dir} && OUT={worker_dir} SEED={seeds_validcp}/{seed} make showmap",
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,
@@ -1415,14 +1436,15 @@ class CompileHarness:
                     subprocess.run(f"cd {os.getcwd()}", text=True, shell=True)
                     shutil.copytree(
                         f"{self.input_dir}/seeds_invalid",
-                        f"{self.input_dir}/seeds_invalidcp",
+                        seeds_invalidcp,
                         dirs_exist_ok=True,
                     )
                     if proc.returncode:
-                        self.failedCrash += 1
+                        with self._lock:
+                            self.failedCrash += 1
                         return f"crashed on file: {seed} err- {proc.stdout}\n"
                     currBitmap = self.getBitmap(
-                        open(f"{self.output_dir}/gen/tempfile", "r")
+                        open(f"{worker_dir}/tempfile", "r")
                     )
                     if not len(totalBitmap.intersection(currBitmap)) == len(
                         totalBitmap
@@ -1430,11 +1452,12 @@ class CompileHarness:
                         uninteresting_cov = False
                 except UnicodeDecodeError:
                     if proc.returncode:
-                        self.failedCrash += 1
+                        with self._lock:
+                            self.failedCrash += 1
                         return f"crashed on file: {seed} err - {proc.stdout}\n"
                     shutil.copytree(
                         f"{self.input_dir}/seeds_invalid",
-                        f"{self.input_dir}/seeds_invalidcp",
+                        seeds_invalidcp,
                         dirs_exist_ok=True,
                     )
                     continue
@@ -1442,16 +1465,19 @@ class CompileHarness:
                     # catch exception where we terminate OGHarn while a subprocess is running
                     continue
                 except subprocess.TimeoutExpired:
-                    self.failedCrash += 1
+                    with self._lock:
+                        self.failedCrash += 1
                     return "Process timed out\n"
             if uninteresting_cov and "IGNORE_COV" not in os.environ:
                 if sequence.setupLen:
-                    self.failedCov += 1
+                    with self._lock:
+                        self.failedCov += 1
                     return "invalid seeds offer no coverage difference\n"
             sequence.uninteresting_setup = uninteresting_cov or (not unique_cov)
             return totalBitmap
         else:
-            self.failedComp += 1
+            with self._lock:
+                self.failedComp += 1
             return proc.stderr
 
     def getBitmap(self, file):

@@ -299,26 +299,31 @@ def generateHarnesses(sequence, funcName):
         return  # done with this depth
  
 
-def analyzeHarness(localsequence, heap, compiler, feedback):
-    check = compiler.checkSequence(localsequence)
+def analyzeHarness(localsequence, heap, compiler, feedback, worker_id=0):
+    check = compiler.checkSequence(localsequence, worker_id)
     if type(check) is set:
         if len(check.difference(compiler.globalBitmap)) > 0:
             localsequence.bitmap = check
-            heap.append(localsequence)
-            for func in localsequence.sequenceMembers:
-                compiler.totalFunctions.add(func.name)
-            feedback.record_success(localsequence)
+            with compiler._lock:
+                heap.append(localsequence)
+                for func in localsequence.sequenceMembers:
+                    compiler.totalFunctions.add(func.name)
+                feedback.record_success(localsequence)
+            return True
         else:
-            compiler.failedCov += 1
-            compiler.updateFailedFiles(
-                """Function gains no additional coverage, likely because of
-            outputs to the standard error or caught exceptions\n""",
-                localsequence.cCode,
-            )
-            feedback.record_failure(localsequence, "no additional coverage")
+            with compiler._lock:
+                compiler.failedCov += 1
+                compiler.updateFailedFiles(
+                    """Function gains no additional coverage, likely because of
+                outputs to the standard error or caught exceptions\n""",
+                    localsequence.cCode,
+                )
+                feedback.record_failure(localsequence, "no additional coverage")
     else:
-        compiler.updateFailedFiles(check, localsequence.cCode)
-        feedback.record_failure(localsequence, check)
+        with compiler._lock:
+            compiler.updateFailedFiles(check, localsequence.cCode)
+            feedback.record_failure(localsequence, check)
+    return False
 
 
 def process_config_file(filename):
@@ -694,6 +699,13 @@ if __name__ == "__main__":
         help="Cache LLM results in input_dir and use cached results instead of querying LLM if it exists.",
     )
     parser.add_argument(
+        "--num_workers",
+        type=int,
+        default=os.cpu_count(),
+        required=False,
+        help="Number of parallel workers for harness compilation and evaluation.",
+    )
+    parser.add_argument(
         "-v", "--verbose", action="count", default=0, help="Increase verbosity"
     )
 
@@ -865,6 +877,7 @@ if __name__ == "__main__":
         args.target_func,
         allow_lincov,
         add_define_to_harness,
+        num_workers=args.num_workers,
     )
 
     feedback = HarnessFeedback(
