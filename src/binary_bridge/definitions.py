@@ -1,6 +1,5 @@
 from enum import Enum, auto
 from dataclasses import dataclass, field
-from typing import Generic
 
 
 @dataclass
@@ -9,6 +8,7 @@ class FunctionContext:
     signature: str
     decompiled: str
     callees: list[str]
+    callers: list[str]
 
 
 class BaseType(Enum):

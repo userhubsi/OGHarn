@@ -35,6 +35,7 @@ class GhidraBridge:
         self.aliases = dict()
         self.text_bounds = (0, 0)
         self.call_graph = defaultdict(list)
+        self.reverse_call_graph = defaultdict(list)
 
     @property
     def all_functions(self) -> dict[str, Function]:
@@ -142,6 +143,10 @@ class GhidraBridge:
                 ):
                     self.call_graph[name].append(ref_name)
 
+            for caller, callees in self.call_graph.items():
+                for callee in callees:
+                    self.reverse_call_graph[callee].append(caller)
+
     def load_program(self, program_path: str):
         """Opens the binary in ghidra and collects internal state"""
         log.info(f"Opening program: {program_path}")
@@ -216,7 +221,7 @@ class GhidraBridge:
             decomp_res = self._request("GET", f"functions/{address}/decompile")
             decompiled = decomp_res.get("decompiled", "")
 
-            return FunctionContext(name, signature, decompiled, self.call_graph[name])
+            return FunctionContext(name, signature, decompiled, self.call_graph[name], self.reverse_call_graph[name])
 
         except (GhidraAPIError, GhidraConnectionError, IndexError) as e:
             log.error(f"Failed to extract context for function at {address}: {e}")

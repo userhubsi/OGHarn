@@ -25,9 +25,24 @@ SYSTEM_PROMPT = """You are a static analysis engine for a vulnerability research
 Output ONLY valid JSON matching the schema below. No text before or after.
 
 ## FUNCTION ROLES
-- SETUP: Creates/initializes a state object or context (init, create, new, open).
-- PROCESSING: Parses, decodes, or performs complex logic on attacker-controlled data. Primary fuzzing target.
-- AUXILIARY: Cleanup, free, simple getter/setter, debug print, error formatting.
+- SETUP: Produces a state object without requiring existing state as input (consumes_state_args is empty).
+  Creates the root context that everything else depends on.
+  A function is SETUP if its return value is passed as an argument to other API functions.
+  Input processing is irrelevant — a function that parses a buffer AND returns a state object is SETUP.
+
+- PROCESSING: Operates on existing state (consumes_state_args is non-empty).
+  May also produce new state (produces_state=true) if its return value flows to other functions.
+  Primary fuzzing target for complex parsing and decoding logic.
+
+- AUXILIARY: Teardown, cleanup, free, simple getters/setters, status checks, error formatting.
+  Does not meaningfully advance the state machine.
+
+## PRODUCES_STATE RULE
+Set produces_state=true if the function's return value is a pointer/handle that other 
+API functions consume as an argument. Check the CALLERS section — if callers exist and 
+pass this function's return value downstream, produces_state must be true.
+A return value typed as `long` or `undefined8` that is subsequently passed as a state 
+arg to other functions MUST be treated as a pointer → produces_state=true.
 
 ## GHIDRA TYPE INFERENCE
 Ghidra often loses type information. Apply these rules:
@@ -109,7 +124,7 @@ Output ONLY valid JSON. No text before or after.
 """
 
 
-def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
+def _build_analysis_prompt(signature: str, ccode: str, callee_info: str, caller_info: str) -> str:
     return f"""### SIGNATURE
 {signature}
 
@@ -118,6 +133,11 @@ def _build_analysis_prompt(signature: str, ccode: str, callee_info: str) -> str:
 
 ### CALLEES (name | role | consumes_state_args)
 {callee_info}
+
+### CALLERS (API functions that call this function)
+If this list is non-empty, other API functions depend on this function's return value.
+This is strong evidence that produces_state should be true and function_role should be SETUP.
+{caller_info}
 
 Respond with exactly: {{"function_role": ..., "produces_state": ..., "consumes_state_args": [...], "fuzzable_params": [...]}}"""
 
@@ -195,7 +215,7 @@ class TypeOrchestrator:
     def analyze_function(self, context: FunctionContext) -> dict:
         """Classify a C function for fuzzing harness generation."""
         prompt = _build_analysis_prompt(
-            context.signature, context.decompiled, self._format_callees(context.callees)
+            context.signature, context.decompiled, self._format_callees(context.callees), self._format_callers(context.callers)
         )
         for attempt in range(3):
             raw_response = self._query_llm(prompt)
@@ -237,6 +257,11 @@ class TypeOrchestrator:
         """Returns results from previous runs for a list of callees formatted as yaml."""
         callee_results = {c: self.functions[c] for c in callees if c in self.functions}
         return yaml.dump(callee_results, sort_keys=False, default_flow_style=None)
+    
+    def _format_callers(self, callers: list[str]) -> str:
+        """Returns results from previous runs for a list of callers formatted as yaml."""
+        caller_results = {c: self.functions[c] for c in callers if c in self.functions}
+        return yaml.dump(caller_results, sort_keys=False, default_flow_style=None) if caller_results else "None"
 
     def _query_llm(self, prompt: str) -> str:
         """Send a prompt and return the raw text response."""
