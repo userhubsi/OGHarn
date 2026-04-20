@@ -59,6 +59,23 @@ Ghidra often loses type information. Apply these rules:
 - A parameter typed as `long` or `undefined8` passed to string/memory functions (strlen, memcpy, strcpy) is a BUFFER POINTER.
 - A return value typed as `long` or `undefined8` that is subsequently passed as a state arg to PROCESSING functions MUST be treated as a pointer → produces_state = true.
 
+## TYPED ARRAY DETECTION
+A parameter typed as `long`, `undefined8`, or `char*` is NOT a fuzzable buffer if 
+the decompiled code dereferences it with a stride multiplier greater than 1, e.g.:
+  *(char **)(param_1 + local_i * 8)
+  *(int *)(param_1 + local_i * 4)
+  *(double *)(param_1 + local_i * 8)
+
+This pattern means param_1 is a typed array (char**, double*, int*, etc.), not a 
+raw byte buffer. The multiplication of the index by a constant > 1 is the key signal.
+
+In this case:
+- Do NOT add the parameter to fuzzable_params
+- Do NOT classify the function as SETUP solely because of this parameter
+- If the stride is 8 and elements are passed to string/object functions, the array 
+  contains pointers — classify the function as AUXILIARY unless it has other 
+  fuzzable inputs
+
 ## ARGUMENT CLASSIFICATION (MUTUALLY EXCLUSIVE)
 consumes_state_args: Parameter indices (1-based) that are context handles or state pointers.
   - Signs: passed to free(), accessed via offset arithmetic, passed to a callee that itself consumes state.
