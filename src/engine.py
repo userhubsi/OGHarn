@@ -11,6 +11,7 @@ import os
 import sys
 import logging
 import threading
+import re
 
 """Represents a function contained in the header file of an api:
     -name represents the name of the function
@@ -674,10 +675,10 @@ class CheckCompatibility:
             refs = -1
         elif variable_name.startswith("*"):
             refs = variable_name.count("*")
-        variable_name = (
-            variable_name.replace("(void*)", "").replace("&", "").replace("*", "")
-        )  # stripping any extra derefs/refs
-        # if source is const, don't want to include it as a dependency
+
+        variable_name = re.sub(r"^\(void\*+\)", "", variable_name)
+        variable_name = re.sub(r"^[&*]+", "", variable_name)
+
         if (not function_arg or not source.const) or self.allow_consts:
             # aliases are either to a mx.ast object or builtin type
             dest_aliases = self.get_aliases(dest)
