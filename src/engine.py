@@ -472,6 +472,24 @@ class CheckCompatibility:
 
         for function in api_functions.getAllFunctions():
             self.determine_status_check(function)
+        
+        # Sort setup functions — direct buffer, no state consumed first
+        api_functions.setupFunctions = dict(
+            sorted(
+                api_functions.setupFunctions.items(),
+                key=lambda item: (
+                    any(
+                        isinstance(fa, fuzz_buffer_arg) and not fa.void_cast
+                        for fa in item[1].fuzz_args.values()
+                    ),
+                    all(
+                        arg.base_type != "opaque_struct_ctx"
+                        for arg in item[1].mult_args
+                    )
+                ),
+                reverse=True
+            )
+        )
 
     #  base_type, pointers, const, consumes_fuzz, internal_type
     def init_mult_type(self, curr_type: GenericType, mult_type_obj):
