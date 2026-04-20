@@ -37,6 +37,19 @@ Output ONLY valid JSON matching the schema below. No text before or after.
 - AUXILIARY: Teardown, cleanup, free, simple getters/setters, status checks, error formatting.
   Does not meaningfully advance the state machine.
 
+## TYPED ARRAY DETECTION — HARD RULE
+If the decompiled code contains ANY expression of the form:
+  *(type *)(param_N + variable * K)  where K > 1
+then param_N is a typed array pointer. This is an ABSOLUTE DISQUALIFIER:
+- param_N MUST NOT appear in fuzzable_params regardless of any other signal
+- The callee context is irrelevant — even if callees accept buffers, 
+  param_N is not a raw byte buffer
+- If ALL parameters are typed arrays or counts with no genuine byte buffer, 
+  classify the function as AUXILIARY with empty fuzzable_params
+
+This pipeline targets parsing libraries. Only parameters accessed byte-by-byte 
+or passed directly to string functions (strlen, strcmp, memcpy) are fuzzable buffers.
+
 ## PRODUCES_STATE RULE
 Set produces_state=true if the function's return value is a pointer/handle that other 
 API functions consume as an argument. Check the CALLERS section — if callers exist and 
@@ -58,23 +71,6 @@ Ghidra often loses type information. Apply these rules:
 - A parameter typed as `long` or `undefined8` that is accessed via struct offsets (e.g., `*(int*)(param + 0x18)`) is a POINTER/HANDLE, not an integer.
 - A parameter typed as `long` or `undefined8` passed to string/memory functions (strlen, memcpy, strcpy) is a BUFFER POINTER.
 - A return value typed as `long` or `undefined8` that is subsequently passed as a state arg to PROCESSING functions MUST be treated as a pointer → produces_state = true.
-
-## TYPED ARRAY DETECTION
-A parameter typed as `long`, `undefined8`, or `char*` is NOT a fuzzable buffer if 
-the decompiled code dereferences it with a stride multiplier greater than 1, e.g.:
-  *(char **)(param_1 + local_i * 8)
-  *(int *)(param_1 + local_i * 4)
-  *(double *)(param_1 + local_i * 8)
-
-This pattern means param_1 is a typed array (char**, double*, int*, etc.), not a 
-raw byte buffer. The multiplication of the index by a constant > 1 is the key signal.
-
-In this case:
-- Do NOT add the parameter to fuzzable_params
-- Do NOT classify the function as SETUP solely because of this parameter
-- If the stride is 8 and elements are passed to string/object functions, the array 
-  contains pointers — classify the function as AUXILIARY unless it has other 
-  fuzzable inputs
 
 ## ARGUMENT CLASSIFICATION (MUTUALLY EXCLUSIVE)
 consumes_state_args: Parameter indices (1-based) that are context handles or state pointers.
@@ -132,6 +128,23 @@ Output:
     {"index": 3, "type": "size"},
     {"index": 4, "type": "flag"}
   ]
+}
+
+Example 3 - Typed array, NOT fuzzable:
+Signature: undefined8* cJSON_CreateDoubleArray(long param_1, int param_2)
+Decompiled:
+  for (local_i = 0; ...; local_i++) {
+    plVar1 = cJSON_CreateNumber(*(double *)(param_1 + local_i * 8));
+  }
+Callees: cJSON_CreateNumber | role=SETUP | fuzzable_params=[{index:1, type:buffer}]
+Note: param_1 is accessed with stride 8 → typed array (double*), NOT a byte buffer.
+      Callee accepts buffer but that does not make param_1 a buffer.
+Output:
+{
+  "function_role": "AUXILIARY",
+  "produces_state": false,
+  "consumes_state_args": [],
+  "fuzzable_params": []
 }"""
 
 RENAME_SYSTEM_PROMPT = """You are a reverse engineering assistant. Your task is to rename a stripped binary function based on its decompiled code and callees.
