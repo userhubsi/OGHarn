@@ -44,6 +44,15 @@ pass this function's return value downstream, produces_state must be true.
 A return value typed as `long` or `undefined8` that is subsequently passed as a state 
 arg to other functions MUST be treated as a pointer → produces_state=true.
 
+## WRAPPER FUNCTIONS
+If a function's body consists entirely of a single call to another function and returns,
+it is a wrapper. Wrappers MUST inherit:
+- The same function_role as the callee
+- produces_state=true if the callee has produces_state=true
+- The same fuzzable_params pattern as the callee (adjusted for any argument remapping)
+Check the CALLEES section — if there is exactly one callee and the decompiled body 
+shows only that call and a return, apply this rule.
+
 ## GHIDRA TYPE INFERENCE
 Ghidra often loses type information. Apply these rules:
 - A parameter typed as `long` or `undefined8` that is accessed via struct offsets (e.g., `*(int*)(param + 0x18)`) is a POINTER/HANDLE, not an integer.

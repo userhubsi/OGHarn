@@ -460,7 +460,10 @@ These show how other functions in the binary actually call the target function:
 1. Compare the extern declaration against the decompiled code and call sites.
 2. Determine if arguments are in the wrong order, have wrong types, or are misclassified (state vs fuzzable).
 3. Re-assess the function role (SETUP / PROCESSING / AUXILIARY).
-4. Output a REVISED classification using the same JSON schema:
+4. If the decompiled code shows this function is a thin wrapper (single callee call + return),
+   inherit function_role and produces_state from that callee — the callee's classification
+   is visible in the SUCCESSFULLY WORKING FUNCTIONS section if it has been harnessed.
+5. Output a REVISED classification using the same JSON schema:
 
 {{
 "function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
