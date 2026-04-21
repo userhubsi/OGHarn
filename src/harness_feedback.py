@@ -66,7 +66,7 @@ class FunctionStats:
         total = self.total_attempts
         if total == 0:
             return 0.0
-        return (self.fail_crash + self.fail_coverage) / total
+        return self.fail_crash / total
 
     @property
     def needs_reclassification(self) -> bool:

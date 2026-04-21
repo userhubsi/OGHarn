@@ -283,7 +283,6 @@ def generateHarnesses(sequence, funcName):
             dependencies = engine.BuildDependencies(functions, compatibility)
             dependencies.buildDependencies()
             retries += 1
-            continue  # re-run this depth with corrected types
  
         # No reclassification needed — proceed normally
         bestHarnesses = getBestHarnesses(compiler, localSequences, 10)
