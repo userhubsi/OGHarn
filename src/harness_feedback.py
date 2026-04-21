@@ -66,7 +66,7 @@ class FunctionStats:
         total = self.total_attempts
         if total == 0:
             return 0.0
-        return (self.fail_crash + self.fail_compile) / total
+        return (self.fail_crash + self.fail_coverage) / total
 
     @property
     def needs_reclassification(self) -> bool:
@@ -146,19 +146,22 @@ class HarnessFeedback:
     # Reclassification
     # ------------------------------------------------------------------
     def check_and_reclassify(self) -> list[str]:
-        """Check all tracked functions and reclassify those above threshold.
+        """Take the function with the highest amount of runtime failures and reclassify"""
+        candidates = [
+            (func_name, stats)
+            for func_name, stats in self.stats.items()
+            if stats.needs_reclassification
+        ]
+        if not candidates:
+            return []
 
-        Returns the list of function names that were reclassified.
-        Should be called between harnessing rounds in ogharn.py.
-        """
-        reclassified = []
-        for func_name, stats in self.stats.items():
-            if not stats.needs_reclassification:
-                continue
-            if self._reclassify_function(func_name, stats):
-                stats.reclassification_count += 1
-                reclassified.append(func_name)
-        return reclassified
+        # we could also take fail coverage into consideration if libraries swallow errors silently 
+        func_name, stats = max(candidates, key=lambda x: x[1].fail_crash)
+
+        if self._reclassify_function(func_name, stats):
+            stats.reclassification_count += 1
+            return [func_name]
+        return []
 
     def _reclassify_function(self, func_name: str, stats: FunctionStats) -> bool:
         """Send accumulated evidence to the LLM and apply revised analysis."""
