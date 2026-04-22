@@ -1351,7 +1351,7 @@ class CompileHarness:
             for seed in seeds:
                 try:
                     proc = subprocess.run(
-                        f"cd {self.input_dir} && OUT={worker_dir} SEED={seeds_validcp}/{seed} make showmap_qasan",
+                        f"cd {self.input_dir} && OUT={worker_dir} SEED={seeds_validcp}/{seed} make showmap_fasan",
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,
