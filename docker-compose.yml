@@ -12,6 +12,11 @@ services:
       # --- Fixes huge mouse on Mac ---
       - XCURSOR_SIZE=8
       - XCURSOR_THEME=Adwaita
+
+    security_opt:
+      - seccomp:unconfined
+    cap_add:
+      - SYS_PTRACE
     
     # KEY FEATURE: Volumes (The Bind Mount)
     # This maps your generic PC folder to the Docker /app folder.
