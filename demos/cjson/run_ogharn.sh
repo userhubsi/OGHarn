@@ -1,1 +1,19 @@
-python3 /OGHarn/src/ogharn.py -i /OGHarn/demos/cjson -o /OGHarn/out/cJSON/codestral:22b -g /libcjson.so.1.7.18 -n 3 -r b -m codestral:22b -vv --max_tokens 512 -d
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOGFILE="$PWD/ogharn_$(date +%Y%m%d_%H%M%S).log"
+
+echo "Logging to $LOGFILE"
+time python3 /OGHarn/src/ogharn.py \
+    -i "$PWD" \
+    -o "$PWD/out" \
+    -g /libcjson.so.1.7.18 \
+    -n 3 \
+    -r b \
+    -m google/gemma-4-e4b \
+    --base_url http://host.docker.internal:1234/v1 \
+    -v \
+    --max_tokens 8192 \
+    --llm_cache \
+    -d \
+    2>&1 | tee "$LOGFILE"
