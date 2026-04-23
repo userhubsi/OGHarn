@@ -57,7 +57,7 @@ RUN ARCH=$(uname -m) \
 COPY ../.. /OGHarn
 
 # set up AFLplusplus
-RUN git clone https://github.com/AFLplusplus/AFLplusplus /AFLplusplus
+RUN git clone --branch v4.35c --depth 1 https://github.com/AFLplusplus/AFLplusplus /AFLplusplus
 WORKDIR /AFLplusplus
 RUN make all -j $(nproc)
 
