@@ -1,3 +1,4 @@
+CC 				= clang
 CC_FUZZ       	= afl-clang-fast
 CXX_FUZZ      	= afl-clang-fast++
 CFLAGS_ASAN 	= -fsanitize=address,undefined 
@@ -15,8 +16,10 @@ DEPS_LDD = $(PWD)/$(LIB_NAME)/
 DEPS_STC = -l:libcjson.a
 TARGET_SO = $(PWD)/$(LIB_NAME)/libcjson.so.1.7.18
 
+LIBASAN := $(shell clang -print-file-name=libasan.so)
+
 #------------------------------------------------------------------------
-lib: # build for harness generation. Dynamic linking, asan, and afl instrumentation
+lib: # build for harness generation.
 	rm -rf $(LIB_NAME)
 	git clone $(LIB_REPO) $(LIB_NAME) 
 	cd $(LIB_NAME) && \
@@ -45,30 +48,16 @@ all: lib lib_fuzz run_mx
 #------------------------------------------------------------------------
 
 harness: # make command used to make the harness during generation
-	$(CC_FUZZ) -o $(OUT)/harness.out $(OUT)/harness.c $(TARGET_SO) \
+	$(CC) -o $(OUT)/harness.out $(OUT)/harness.c $(TARGET_SO) \
 		-Wl,-rpath,$(DEPS_LDD) -I.
 
-# Measure coverage using AFL++ Frida mode.
-# -O activates Frida mode in afl-showmap.
-# AFL_FRIDA_INST_LIBS=1 tells Frida to instrument loaded shared libraries
-# (i.e. libcjson.so), not just the main harness binary. Without this, only
-# harness wrapper edges are measured, not the library internals.
-showmap:
-	AFL_INST_LIBS=1 \
-	AFL_FRIDA_INST_RANGES=harness.out,libcjson.so.1.7.18 \
-	afl-showmap -q -O -o $(OUT)/tempfile \
-		-- $(OUT)/harness.out $(SEED)
-
-# Same as showmap but with FASAN for heap sanitizer coverage.
-# AFL_PRELOAD injects libasan.so at runtime to catch heap errors in the
-# uninstrumented library. AFL_USE_FASAN=1 is intentionally omitted —
-# it conflicts with manual AFL_PRELOAD and causes crashes.
-# Assuming ldd showed libcjson.so.1
 showmap_fasan:
-	AFL_PRELOAD=$(shell gcc -print-file-name=libasan.so) \
+	AFL_PRELOAD=$(LIBASAN) \
+	AFL_INST_LIBS=1 \
 	AFL_USE_FASAN=1 \
 	AFL_FRIDA_INST_RANGES=harness.out,libcjson.so.1.7.18 \
-	afl-showmap -q -O -o $(OUT)/tempfile \
+	AFL_DEBUG_CHILD=1 \
+	afl-showmap -O -o $(OUT)/tempfile -m none \
 		-- $(OUT)/harness.out $(SEED)
 
 harness_fuzz: # compile a harness specifically for fuzzing. Pass the harness number using make harness_fuzz HARNESS_NUMBER=x
