@@ -22,6 +22,28 @@ from harness_feedback import HarnessFeedback
 
 log = logging.getLogger(__name__)
 
+class _TimeBudget:
+    """Cooperative time budget. Checkpoints call expired() at recursion boundaries."""
+    def __init__(self, seconds: float | None):
+        self.budget = seconds
+        self.start = time.monotonic()
+
+    @property
+    def expired(self) -> bool:
+        return self.budget is not None and (time.monotonic() - self.start) > self.budget
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.start
+
+    @property
+    def remaining(self) -> float | None:
+        if self.budget is None:
+            return None
+        return max(0.0, self.budget - self.elapsed)
+
+_finalizing = False
+
 
 # Dumps all dependencies between functions for debugging purposes
 def dump_dependencies(api_funcs):
@@ -106,16 +128,23 @@ Status Check(operator: {api_func.ret_status_check[0]}, value: {api_func.ret_stat
 
 def handle_interrupt(sig, frame):
     log.info(
-        "\nCtrl+C pressed! Terminating the process. Please be patient as the minimized harness corpus is generated."
+        f"\nSignal {sig} received. Finalizing harness corpus."
     )
-    # sleeping for a sec to let any other subprocesses finish
     time.sleep(2)
+    _safe_finalize(reason=f"signal {sig}")
+    os._exit(0)
+
+
+def _safe_finalize(reason: str) -> None:
+    global _finalizing
+    if _finalizing:
+        return
+    _finalizing = True
+    log.info(f"Finalizing: {reason} (elapsed {budget.elapsed:.0f}s)")
     try:
         exit_routine()
-    # if an exit occurs before the compiler is defined, an exception occurs, we catch that
     except Exception as e:
-        log.warning(f"An exception occurred: {e}")
-    os._exit(0)
+        log.warning(f"exit_routine raised during finalize: {e}")
 
 
 def exit_routine():
@@ -245,6 +274,13 @@ def getBestHarnesses(compiler, heap, limit, final_corp=False):
 
 
 def generateHarnesses(sequence, funcName):
+    if budget.expired:
+        log.info(f"Time budget expired at depth {sequence.functionCount}, "
+            f"halting recursion.")
+        _safe_finalize(reason="time budget")
+        sys.exit(0)
+    else:
+        log.info(f"Time elapsed: {budget.elapsed:.0f} / {budget.budget:.0f}s")
     MAX_RETRIES_PER_DEPTH = 1
     global argBuilder
  
@@ -348,7 +384,7 @@ def process_config_file(filename):
         )
     except Exception:
         if filename:
-            print("WARNING: Reading of config file failed")
+            log.warning("WARNING: Reading of config file failed")
         return set(), "", {}, ""
 
     return set(blacklist), preamble_seq, arg_keys, add_define_to_harness
@@ -693,6 +729,14 @@ if __name__ == "__main__":
         help="Max amount of API tokens used per function.",
     )
     parser.add_argument(
+        "--time_budget",
+        type=float,
+        default=None,
+        required=False,
+        help="Wall-clock budget in seconds. Cooperatively halts harness generation "
+            "at the next recursion checkpoint once exceeded. Default: unlimited.",
+    )
+    parser.add_argument(
         "--llm_cache",
         action="store_true",
         help="Cache LLM results in input_dir and use cached results instead of querying LLM if it exists.",
@@ -720,6 +764,13 @@ if __name__ == "__main__":
     ]
     fuzzDataType = "CHARACTER_S"
     args = parser.parse_args()
+    
+    budget = _TimeBudget(args.time_budget)
+    log.warning(args.time_budget)
+    if args.time_budget is not None:
+        log.info(f"Time budget set: {args.time_budget:.0f}s "
+                f"(cooperative; SIGTERM is the safety net)")
+
 
     # Setup logging
     if args.verbose == 0:
