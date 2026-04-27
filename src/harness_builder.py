@@ -79,7 +79,7 @@ class Harness_Builder:
 
         possibleArgumentList = [[] for i in range(0, len(currFunction.mult_args))]
 
-        argumentRelationships = self.checkArgumentRelationship(currFunction.mult_args)
+        argumentRelationships = self.checkArgumentRelationship(currFunction)
         if priorityArgNum > -1:
             possibleArgumentList[priorityArgNum] += self.initializePriorityArg(
                 sequence, func, priorityArgNum
@@ -87,6 +87,11 @@ class Harness_Builder:
 
         argindex = 0
         for arg in currFunction.mult_args:
+            flag_cands = self._flag_arg_candidates(currFunction, argindex)
+            if flag_cands is not None:
+                possibleArgumentList[argindex] = list(flag_cands)
+                argindex += 1
+                continue
             if not argindex == priorityArgNum:
                 possibleArgumentList[argindex] += self.checkFunctionValues(
                     sequence.sequenceMembers, arg, argindex in restricted_args
@@ -103,6 +108,8 @@ class Harness_Builder:
             argindex += 1
 
         for i in range(0, len(possibleArgumentList)):
+            if i in getattr(currFunction, "flag_values", {}):
+                continue
             if not i == priorityArgNum:
                 if self.explore_auxiliary_function(
                     possibleArgumentList[i], currFunction.mult_args[i]
@@ -453,6 +460,11 @@ class Harness_Builder:
 
         argindex = 0
         for arg in currFunction.mult_args:
+            flag_cands = self._flag_arg_candidates(currFunction, argindex)
+            if flag_cands is not None:
+                possibleArgumentList[argindex] = list(flag_cands)
+                argindex += 1
+                continue
             if (
                 (arg.pointers or arg.typedef_pointers)
                 and argindex not in restricted_args
@@ -510,10 +522,15 @@ class Harness_Builder:
         currFunction = self.functions.getFunction(func)
 
         possibleArgumentList = [[] for i in range(0, len(currFunction.mult_args))]
-        argumentRelationships = self.checkArgumentRelationship(currFunction.mult_args)
+        argumentRelationships = self.checkArgumentRelationship(currFunction)
 
         argindex = 0
         for arg in currFunction.mult_args:
+            flag_cands = self._flag_arg_candidates(currFunction, argindex)
+            if flag_cands is not None:
+                possibleArgumentList[argindex] = list(flag_cands)
+                argindex += 1
+                continue
             possibleArgumentList[argindex] += self.checkFunctionValues(
                 sequence.sequenceMembers, arg, argindex in restricted_args
             )
@@ -579,10 +596,15 @@ class Harness_Builder:
         currFunction = self.functions.getFunction(func)
 
         possibleArgumentList = [[] for i in range(0, len(currFunction.mult_args))]
-        argumentRelationships = self.checkArgumentRelationship(currFunction.mult_args)
+        argumentRelationships = self.checkArgumentRelationship(currFunction)
         argindex = 0
         fuzzArguments = []
         for arg in currFunction.mult_args:
+            flag_cands = self._flag_arg_candidates(currFunction, argindex)
+            if flag_cands is not None:
+                possibleArgumentList[argindex] = list(flag_cands)
+                argindex += 1
+                continue
             if argindex in currFunction.fuzz_args:
                 fuzz_arg = currFunction.fuzz_args[argindex]
                 buf_arg = isinstance(fuzz_arg, fuzz_buffer_arg)
@@ -778,10 +800,20 @@ class Harness_Builder:
             ):
                 retlist = [literal_arg("0")]
         return retlist
+    
+    """If argindex is a flag, return literal candidates; else None."""
+
+    def _flag_arg_candidates(self, currFunction, argindex):
+        values = getattr(currFunction, "flag_values", {}).get(argindex)
+        if not values:
+            return None
+        return [literal_arg(str(v)) for v in values]
 
     """Looks for a relationship between the arguments of a function"""
 
-    def checkArgumentRelationship(self, arglist):
+    def checkArgumentRelationship(self, currFunction):
+        arglist = currFunction.mult_args
+        flag_indices = getattr(currFunction, "flag_values", {})
         argRelationships = []
         currDataStorage = -1
         argIndex = 0
@@ -791,6 +823,9 @@ class Harness_Builder:
             In the end, this function just logs the argument indexes where the relationship occurs. This is added to the 
             arg relationships array in this way; (arg # of data container, arg # of size argument)"""
         for arg in arglist:
+            if argIndex in flag_indices:
+                argIndex += 1
+                continue
             # argument consumes buffer input
             if arg.consumes_fuzz[0] and not arg.consumes_fuzz[1]:
                 currDataStorage = argIndex

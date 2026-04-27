@@ -237,6 +237,7 @@ class HarnessFeedback:
         function.mult_args = list(original_func.mult_args)
         function.mult_ret = original_func.mult_ret
         function.fuzz_args = {}
+        function.flag_values = {}
         function.dependencies = []
         function.reverseDependencies = []
 
@@ -418,18 +419,6 @@ class HarnessFeedback:
         return {f.name for f in self.api_functions.getAllFunctions()}
 
 
-# ---------------------------------------------------------------------------
-# Reclassification prompt
-# ---------------------------------------------------------------------------
-RECLASSIFICATION_SYSTEM_PROMPT = """You are an automated static analysis engine for a vulnerability research pipeline. A previous classification of a C function produced harnesses that consistently crash or fail to compile. You must re-analyze the function with NEW EVIDENCE and output a REVISED classification STRICTLY in JSON format.
-
-CRITICAL DIRECTIVES:
-1. Output exactly and ONLY valid JSON. No introductory text or explanations.
-2. Pay close attention to the CALL SITES from the binary — they show the ACTUAL argument order and types as the original compiler laid them out.
-3. Compare the current extern declaration against the decompiled code and call sites. If the argument order or types are wrong, correct them in your revised classification.
-4. The same JSON schema as the original classification is expected."""
-
-
 def _build_reclassification_prompt(
     func_context: FunctionContext,
     extern_decl: str,
@@ -466,7 +455,12 @@ These show how other functions in the binary actually call the target function:
 4. If the decompiled code shows this function is a thin wrapper (single callee call + return),
    inherit function_role and produces_state from that callee — the callee's classification
    is visible in the SUCCESSFULLY WORKING FUNCTIONS section if it has been harnessed.
-5. Output a REVISED classification using the same JSON schema:
+5. If the function has a flag parameter and the FAILURE EVIDENCE shows crashes
+   for harnesses calling the function with specific flag values present in the 
+   call sequence, reconsider possible_values for that parameter. Re-examine the 
+   decompiled branching on the flag and either narrow the set, add values that 
+   were missed, or omit possible_values if the domain exceeds 10 distinct values.
+6. Output a REVISED classification using the same JSON schema:
 
 {{
 "function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
@@ -474,6 +468,8 @@ These show how other functions in the binary actually call the target function:
 "consumes_state_args": [1],
 "fuzzable_params": [
     {{"index": 1, "type": "buffer"}},
-    {{"index": 2, "type": "size"}}
+    {{"index": 2, "type": "size"}},
+    {{"index": 3, "type": "flag", "possible_values": [0, 1]}}
+    {{"index": 4, "type": "flag", "possible_values": [0, 256, 512, 1024]}}
 ]
 }}"""

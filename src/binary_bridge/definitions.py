@@ -55,6 +55,7 @@ class Function:
         self.ret_status_check = "no-check", None
         self.potential_arguments = [set() for i in range(0, len(self.mult_args))]
         self.fuzz_args = dict()
+        self.flag_values: dict[int, list[int]] = {}
 
     def addDependency(self, dependency):
         self.dependencies.append(dependency)

@@ -83,13 +83,23 @@ fuzzable_params: Parameters carrying attacker-controlled raw data.
 Callees are listed as: <function_name> | role=<SETUP|PROCESSING|AUXILIARY> | consumes_state_args=<indices>
 Use this to infer whether a parameter in the target function is being forwarded as state.
 
+## FLAG VALUE ENUMERATION
+For type="flag" parameters, examine the decompiled body for branching on the flag
+(switch statements, if (flag == X), bitwise tests like (flag & 0x1)) and list the
+discrete integer values that lead to distinct code paths.
+- If the valid domain has more than 10 values, OMIT possible_values.
+- If you cannot infer the values, OMIT possible_values.
+- Always include 0 if the function has a "default behavior" path that the flag enables.
+
 ## OUTPUT SCHEMA
 {
   "function_role": "SETUP" | "PROCESSING" | "AUXILIARY",
   "produces_state": true | false,
   "consumes_state_args": [<1-based indices>],
   "fuzzable_params": [
-    {"index": <1-based>, "type": "buffer" | "size" | "flag"}
+    {"index": <1-based>, "type": "buffer" | "size" | "flag",
+     "possible_values": [<int>, ...]   // ONLY for type="flag", optional
+    }
   ]
 }
 
@@ -126,7 +136,7 @@ Output:
   "fuzzable_params": [
     {"index": 2, "type": "buffer"},
     {"index": 3, "type": "size"},
-    {"index": 4, "type": "flag"}
+    {"index": 4, "type": "flag", "possible_values": [0, 1]}
   ]
 }
 
@@ -464,55 +474,70 @@ def apply_analysis_result(function: Function, analysis_result: dict) -> None:
                 f"LLM returned out-of-bounds fuzzable_param index {param['index']} for "
                 f"{function.name} (has {num_args} args), skipping."
             )
+    flag_params = [p for p in valid_fuzz_params if p["type"] == "flag"]
+    non_flag_params = [p for p in valid_fuzz_params if p["type"] != "flag"]
 
-    flags = [p for p in valid_fuzz_params if p["type"] == "flag"]
-    buffers = [p for p in valid_fuzz_params if p["type"] == "buffer"]
-    flag_counter = 0
-    buffer_counter = 0
-
-    fuzz_args: dict = {}
-    for param in valid_fuzz_params:
+    function.flag_values = {}
+    for param in flag_params:
         argindex = param["index"] - 1
         arg_obj = function.mult_args[argindex]
 
-        void_cast = arg_obj.base_type == BaseType.POINTER and arg_obj.pointee is not None and arg_obj.pointee.name == "void"
-        match param["type"]:
-            case "flag":
-                function.mult_args[argindex] = generic_int
+        function.mult_args[argindex] = generic_int
 
-                value = f"(int)fuzzData[{flag_counter}]"
-                flag_counter += 1
+        raw = param.get("possible_values")
+        if not isinstance(raw, list) or len(raw) == 0 or len(raw) > 10:
+            cleaned = [0, 1] # assume boolean flag
+        else:
+            cleaned, seen = [], set()
+            for v in raw:
+                try:
+                    iv = int(v)
+                except (ValueError, TypeError):
+                    continue
+                if iv not in seen:
+                    seen.add(iv)
+                    cleaned.append(iv)
+            cleaned = cleaned or [0]
+        function.flag_values[argindex] = cleaned
+
+    buffers = [p for p in non_flag_params if p["type"] == "buffer"]
+    buffer_counter = 0
+
+    fuzz_args: dict = {}
+    for param in non_flag_params:
+        argindex = param["index"] - 1
+        arg_obj = function.mult_args[argindex]
+
+        void_cast = (
+            arg_obj.base_type == BaseType.POINTER
+            and arg_obj.pointee is not None
+            and arg_obj.pointee.name == "void"
+        )
+        match param["type"]:
             case "buffer":
-                # Set non 'void *' buffer args to 'char *'
                 if not void_cast:
                     function.mult_args[argindex] = generic_char_ptr
-
-                base_ptr = f"(fuzzData + {len(flags)})"
+                base_ptr = "fuzzData"
                 if len(buffers) > 1:
-                    split_size = f"((size - {len(flags)}) / {len(buffers)})"
+                    split_size = f"(size / {len(buffers)})"
                     base_ptr = f"({base_ptr} + ({split_size} * {buffer_counter}))"
                     buffer_counter += 1
                 value = f"(void *){base_ptr}" if void_cast else base_ptr
             case "size":
                 function.mult_args[argindex] = generic_size_t
-
-                if len(buffers) > 1:
-                    value = f"((size - {len(flags)}) / {len(buffers)})"
-                else:
-                    value = f"(size - {len(flags)})"
+                value = f"(size / {len(buffers)})" if len(buffers) > 1 else "size"
             case _:
                 log.warning(
                     f"Failed to apply fuzz_parameter {param} to {function.name}. "
-                    f"Defaulting to 'fuzzData'.\n"
-                    f"This will likely cause errors in harnesses with this function."
+                    f"Defaulting to 'fuzzData'."
                 )
                 value = "fuzzData"
-        fuzz_arg = fuzz_buffer_arg(
+
+        fuzz_args[argindex] = fuzz_buffer_arg(
             type=function.mult_args[argindex],
             value=value,
             argnum=argindex,
             void_cast=void_cast,
         )
-        fuzz_args[argindex] = fuzz_arg
 
     function.fuzz_args = fuzz_args
